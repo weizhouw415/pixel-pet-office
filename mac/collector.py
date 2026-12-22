@@ -135,7 +135,7 @@ def exchange(local, token):
         res = c.getresponse()
         if res.status != 200:
             raise ValueError(res.status)
-        return json.loads(res.read(65536))['seats']
+        return json.loads(res.read(65536))
     finally:
         c.close()
 
@@ -185,7 +185,12 @@ def run():
         tmp=path.with_suffix('.tmp')
         received,remote=cache
         # DNS resolution may outlast the socket deadline. Expire old remote states locally.
-        tmp.write_text(json.dumps(frame(local,remote if time.monotonic()-received<=15 else {})))
+        fresh = remote if time.monotonic()-received<=15 else {}
+        tmp.write_text(json.dumps(frame(local,fresh.get('seats',{}))))
+        events = fresh.get('events', [])
+        event_tmp=(RUNTIME/'office-events.tmp')
+        event_tmp.write_text(json.dumps(events[:40]))
+        event_tmp.replace(RUNTIME/'office-events.json')
         tmp.replace(path)
         time.sleep(2)
 

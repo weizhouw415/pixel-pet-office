@@ -54,6 +54,20 @@ class DeskLink:
                     packets.append(bytes([0x15, 1] + v))
         except (OSError, ValueError, TypeError):
             pass
+        try:
+            event_file = f.with_name('office-events.json')
+            if 0 <= time.time() - event_file.stat().st_mtime < 10:
+                order = 'codex claude agy mini hermes-fc hermes-wsl workbuddy gemini kimi qwen doubao'.split()
+                events = json.loads(event_file.read_text())
+                records = bytearray()
+                for key, state, stamp in events[:12]:
+                    if key in order and type(state) is int and 0 <= state <= 7 and type(stamp) is int and 0 <= stamp <= 0xffffffff:
+                        local_stamp = self.local_epoch(stamp)
+                        records.extend(struct.pack('<BBI', order.index(key), state, local_stamp))
+                packets.extend(bytes([0x16, start//6]) + bytes(records[start:start+90]) for start in range(0,len(records),90))
+                packets.append(bytes([0x17, len(records)//6]))
+        except (OSError, ValueError, TypeError, OverflowError):
+            pass
         self._send(packets)
 
     def sync(self, transport, now):

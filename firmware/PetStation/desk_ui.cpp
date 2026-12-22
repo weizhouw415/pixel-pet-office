@@ -361,6 +361,10 @@ constexpr const char *statusNames[] = {"空闲","工作中","待确认","已完�
 uint8_t floorIndex, selected, states[seats]={6,6,6,6,6,6,6,6,6,6,6}, loads[seats], workers;
 bool cloud, roomDirty=true;
 uint32_t officeReceived;
+struct OfficeEvent { uint8_t seat, state; uint32_t stamp; };
+OfficeEvent officeEvents[12];
+uint8_t officeEventCount=0;
+bool officeEventsChanged=false;
 lv_obj_t *roomImage, *alert, *statusDot, *seatInfo;
 uint16_t *pixels565;
 lv_img_dsc_t roomBitmap{};
@@ -424,7 +428,7 @@ void updateRail() {
         colorBlock(pill,0xcd4033,0x382e32,8);
         lv_obj_center(text(pill,0,0,n));
     }
-    if(hasDockBadges())colorBlock(block(rail,109,82,12,12),0xf26b4c,0x2c3232,6);
+
     if(const Message *m=findMessage(peekId)){
         auto *peek=button(rail,1,0,128,39,Latest,0x213b38);
         drawIcon(peek,10,11,6,2);
@@ -553,13 +557,13 @@ void renderInbox(lv_obj_t *content) {
     centered(content,20,103,106,"消息专员");
     char info[56];
     if(boardList)snprintf(info,sizeof(info),"共 %u 条    未查看 %u 条",inboxCount,unread);
-    else snprintf(info,sizeof(info),"Mac 程序坞角标");
+    else snprintf(info,sizeof(info),"近 24 小时工位状态变化");
     text(content,170,20,info,pencil);
     feedback=text(content,382,20,"",accent);
     renderFeedback();
-    if (boardList ? !inboxCount : !hasDockBadges()) {
-        const char *hint=!hostOnline?"电脑未连接":captureState!=2?"可在设置里开启通知转发":
-            boardList?"还没有收到新通知":"当前没有未读角标";
+    if (boardList ? !inboxCount : !officeEventCount) {
+        const char *hint=!hostOnline?"电脑未连接":boardList && captureState!=2?"可在设置里开启通知转发":
+            boardList?"还没有收到新通知":"暂无状态变化";
         centered(content,168,61,436,hint,accent);
         return;
     }
@@ -569,19 +573,14 @@ void renderInbox(lv_obj_t *content) {
     lv_obj_set_scrollbar_mode(inboxList,LV_SCROLLBAR_MODE_AUTO);
     lv_obj_set_style_bg_color(inboxList,lv_color_hex(0x94704e),LV_PART_SCROLLBAR);
     if(!boardList) {
-        int y=0;
-        for(unsigned i=0;i<5;++i) {
-            if(!dockBadges[i])continue;
-            auto *row=button(inboxList,0,y,441,36,16+i,0xffe4ac);
-            drawIcon(row,13,9,i,2);
-            text(row,42,8,appNames[i],pen);
-            char n[8];
-            badgeText(dockBadges[i],n,sizeof(n));
-            if(*n)snprintf(info,sizeof(info),"%s 条未读",n);
-            else snprintf(info,sizeof(info),"有新消息");
-            text(row,134,8,info,0x993e29);
-            text(row,300,8,"在 Mac 打开   >",accent);
-            y+=40;
+        for(unsigned i=0;i<officeEventCount;++i) {
+            const OfficeEvent &e=officeEvents[i];
+            auto *row=button(inboxList,0,i*40,441,36,64+e.seat,0xffe4ac);
+            text(row,12,8,names[e.seat],pen);
+            text(row,180,8,statusNames[e.state],accent);
+            Message m; m.localTime=e.stamp;
+            messageTime(m,info,sizeof(info),false);
+            text(row,355,8,info,pencil);
         }
     } else {
         for(unsigned i=0;i<inboxCount;++i) {
@@ -713,9 +712,8 @@ void show(View next) {
             lv_obj_set_height(deskBody,height);
             auto *mac=button(deskBody,144,2,150,30,MacList,boardList?tile:caramel);
             auto *board=button(deskBody,302,2,150,30,BoardList,boardList?caramel:tile);
-            lv_obj_center(text(mac,0,0,"Mac 未读",boardList?ink:pen));
+            lv_obj_center(text(mac,0,0,"状态动态",boardList?ink:pen));
             lv_obj_center(text(board,0,0,"小板通知",boardList?pen:ink));
-            if(hasDockBadges())colorBlock(block(mac,128,10,8,8),0xe44f34,0,4);
             for(unsigned i=0;i<inboxCount;i++)if(!inbox[i].seen) {
                 colorBlock(block(board,128,10,8,8),0xe44f34,0,4);break;
             }
@@ -806,7 +804,7 @@ void navigate(lv_event_t *event) {
             show(View::Inbox);
             break;
         case Inbox:
-            boardList=!hasDockBadges();
+            boardList=false;
             for(unsigned i=0;i<inboxCount;i++)if(!inbox[i].seen)boardList=true;
             if(launchState!=Launch::Waiting)launchState=Launch::None;
             show(View::Inbox);
@@ -1057,6 +1055,26 @@ void deskReceive(const uint8_t *data, size_t len) {
             refreshSettings();
             break;
         case 0x15: receiveOffice(data,len);break;
+        case 0x16: {
+            if(len<2 || (len-2)%6 || data[1]>=12 || data[1]+(len-2)/6>12) break;
+            for(unsigned i=0;i<(len-2)/6;i++) {
+                const uint8_t *p=data+2+6*i;
+                if(p[0]>=seats || p[1]>7) break;
+                OfficeEvent &e=officeEvents[data[1]+i];
+                uint32_t stamp=read32(p+2);
+                if(e.seat!=p[0] || e.state!=p[1] || e.stamp!=stamp) officeEventsChanged=true;
+                e={p[0],p[1],stamp};
+            }
+            break;
+        }
+        case 0x17:
+            if(len==2 && data[1]<=12) {
+                bool changed=officeEventsChanged || officeEventCount!=data[1];
+                officeEventCount=data[1];
+                officeEventsChanged=false;
+                if(changed && view==View::Inbox && !boardList) show(View::Inbox);
+            }
+            break;
         case 0x11: receiveMessage(data, len); break;
         case 0x12:
             if (len != 6 || launchState != Launch::Waiting || read32(data + 1) != launchId) return;
