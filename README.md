@@ -31,14 +31,14 @@ Pixel Pet Office 把 Mac、Linux 服务器和 Windows WSL 上的 Agent 放进同
 
 | 楼层 | 上排 · 从左到右 | 下排 · 从左到右 |
 | --- | --- | --- |
-| **1F** | Codex、Claude Code、Antigravity | Mini Harness、Hermes（服务器）、pupu（WSL） |
+| **1F** | Codex、Claude Code、Antigravity | Mini Harness、Hermes（服务器）、Hermes（WSL） |
 | **2F** | WorkBuddy、Gemini、Kimi | QwenWorkCN、DoubaoWork、预留席 |
 
-### 同一个 Hermes，两张工牌
+### 查看工位档案
 
-![工位档案对照，左边是来自 WSL 的 pupu，右边是 Mac 上的 WorkBuddy](docs/screens/pupu.png)
+![工位档案对照，左边是部署在 WSL 的 Hermes，右边是 Mac 上的 WorkBuddy](docs/screens/pupu.png)
 
-一楼靠右的两张桌子分别属于服务器上的 Hermes 和 WSL 上的 **pupu**。两台网关独立上报。点开小板上的工牌能看到来源和当前状态，用「下一位」就能从一楼 06 号走到二楼 01 号。
+服务器和 WSL 上分别部署了 Hermes，两处网关独立上报。点开小板上的工牌能看到来源和当前状态，用「下一位」就能从一楼 06 号走到二楼 01 号。
 
 **在线和工作中有什么区别？** Gemini 和 DoubaoWork 目前只能检测应用是否打开。Hermes 则跟踪每次网关请求的开始、结束和取消。两个请求同时运行时，最后一个结束才恢复空闲。收不到有效的任务数据时，工位显示未知。
 
@@ -85,7 +85,7 @@ Hermes 的独立 CLI、定时任务和脱离请求的后台工作不计入工位
 ```mermaid
 flowchart LR
   S["Linux · Hermes"] -->|任务状态| H["状态中心 · SQLite"]
-  W["WSL · pupu"] -->|任务状态| H
+  W["WSL · Hermes"] -->|任务状态| H
   M["Mac · 本地采集器"] <-->|上报本机和读取远端| H
   H -->|登录后查看| B["浏览器"]
   M <-->|桌面桥| D["ESP32-S3 小屏"]

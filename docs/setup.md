@@ -19,7 +19,7 @@
 bash clients/install-wsl.sh
 ```
 
-按提示输入一次性配对码，输入不会回显。配对只允许写入一楼 pupu（WSL）。首次成功后，配置保存在 `~/.config/pixel-office/hermes.json`。同一用户重复安装会复用它。不要删除配置或复制到其他电脑。首次安装或更新后，等任务结束再执行 `hermes gateway restart` 加载事件插件。若找不到 hermes 命令且网关由用户服务管理，使用 `systemctl --user restart hermes-gateway`。采集器显示 active 只表明上报服务已启动。
+按提示输入一次性配对码，输入不会回显。配对只允许写入一楼的 Hermes（WSL）。首次成功后，配置保存在 `~/.config/pixel-office/hermes.json`。同一用户重复安装会复用它。不要删除配置或复制到其他电脑。首次安装或更新后，等任务结束再执行 `hermes gateway restart` 加载事件插件。若找不到 hermes 命令且网关由用户服务管理，使用 `systemctl --user restart hermes-gateway`。采集器显示 active 只表明上报服务已启动。
 
 - 已启用 systemd 用户服务时，运行 `systemctl --user status pixel-office.service` 检查。停止上报用 `systemctl --user disable --now pixel-office.service`。
 - 没有用户服务时，安装器在当前用户的登录脚本中增加一行启动命令。日志在 `~/.local/share/pixel-office/report.log`。移除带有 `# pixel-office` 的一行可取消下次登录启动。
@@ -85,4 +85,4 @@ node tests/preview_sheet.cjs build/screens docs/inner-pages.png
 
 Codex 和 Claude 的事件钩子由原 PixelPetStation 桌面桥加载。项目中 `mac/pet_event.py` 与 `mac/pixel_station_bridge.py` 保存本次使用的版本，运行目录仍在本机的 PixelPetStation 应用支持目录。Codex 的 Interrupt 表示中断，显示为空闲。
 
-pupu 与服务器 Hermes 都通过 hooks/pixel-office 监听 agent:start 和 agent:end，按尚未结束的网关请求统计，取消或提前返回时自动清理。等待用户确认期间若请求仍未返回也算进行中。独立 CLI、定时任务与脱离请求的后台工作不在此范围。插件每 10 秒写一次本地心跳，超过 30 秒或版本过旧显示未知。采集器每秒检查，变化时上报，每 10 秒保活。Mac 每 5 秒同步。服务器安装或升级插件后需在空闲时执行 systemctl --user restart hermes-gateway。
+WSL 和服务器上部署的 Hermes 都通过 hooks/pixel-office 监听 agent:start 和 agent:end，按尚未结束的网关请求统计，取消或提前返回时自动清理。等待用户确认期间若请求仍未返回也算进行中。独立 CLI、定时任务与脱离请求的后台工作不在此范围。插件每 10 秒写一次本地心跳，超过 30 秒或版本过旧显示未知。采集器每秒检查，变化时上报，每 10 秒保活。Mac 每 5 秒同步。服务器安装或升级插件后需在空闲时执行 systemctl --user restart hermes-gateway。
