@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' file:; style-src 'unsafe-inline'">
+<title>Pixel Pet Office · 离线预览</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#faf3df;color:#21433f;font:16px/1.6 system-ui,sans-serif;min-height:100vh;display:grid;place-items:center}
+body.dark{background:#222331;color:#fff3d2}
+main{width:min(94vw,1280px);padding:2rem 0}
+header,footer,nav{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+h1{margin:0;font:900 clamp(24px,4vw,44px) monospace;letter-spacing:-.06em}
+button{font:inherit;cursor:pointer}
+nav button{background:#224941;color:#fff7de;border:2px solid #162f30;border-radius:6px;padding:5px 14px;box-shadow:0 3px #132c2a}
+.dark nav button{background:#ffdc91;color:#302733}
+#room{position:relative;margin:22px 0 18px;box-shadow:0 5px #654536;outline:3px solid #463335}
+canvas{display:block;width:100%;image-rendering:pixelated}
+#room button{position:absolute;background:none;border:none;padding:0}
+#room button:hover,#room button:focus-visible{outline:3px dashed #ffde71;outline-offset:-4px}
+small{font:700 13px monospace;letter-spacing:.1em}
+output{font-weight:bold}
+p{margin:.5rem 0 0;font-size:14px}
+</style>
+<main>
+<header><div><small>OFFLINE / 示例数据</small><h1>Pixel Pet Office</h1></div>
+<nav><button id="floor">去二楼</button><button id="light">切换夜景</button><button id="reset">重置</button></nav></header>
+<div id="room"><canvas width="640" height="172" aria-label="六席像素办公室"></canvas></div>
+<footer><output aria-live="polite">一楼 · Claude Code 正在等待确认</output><small>640 × 172</small></footer>
+<p>点工位可以轮换示例状态，点右侧邮差可以清空提醒。画面中的 LIVE 是模拟标识，预览不会连接服务器。</p>
+</main>
+<script src="../web/art.js"></script>
+<script>
+const painter=OfficeArt.makePainter(document.querySelector('canvas').getContext('2d'));
+const get=id=>document.getElementById(id);
+const initial=[1,2,0,3,1,0,2,7,0,5,7];
+let floor=0, dark=false, unread=3, states=initial.slice(), tick=0;
+const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+function draw(){
+  return painter.paint({floor,status:states,unread,connected:true,still:reduced},tick++,new Date(),dark);
+}
+function act(id){
+  let message;
+  if(id==='floors'){floor=1-floor;message=floor?'二楼 · 五位同事，一个预留席':'一楼 · 六位同事'}
+  if(id==='theme'){dark=!dark;message=dark?'夜景':'日景'}
+  if(id==='mail'){unread=0;message='示例消息已读'}
+  if(id==='clock')message=new Date().toLocaleTimeString();
+  if(id==='reset'){states=initial.slice();dark=false;floor=0;unread=3;message='已恢复示例状态'}
+  if(id.startsWith('pet')){
+    const i=Number(id.slice(3));
+    states[i]=(states[i]+1)%OfficeArt.states.length;
+    message=OfficeArt.people[i][3]+' · '+OfficeArt.states[states[i]];
+  }
+  document.querySelector('output').textContent=message;
+  document.body.classList.toggle('dark',dark);
+  get('floor').textContent=floor?'去一楼':'去二楼';
+  get('light').textContent=dark?'切换日景':'切换夜景';
+  render();
+}
+function render(){
+  const focus=document.activeElement.id;
+  get('room').querySelectorAll('button').forEach(b=>b.remove());
+  for(const {id,name,x,y,w,h} of draw()){
+    const b=document.createElement('button');
+    b.id=id;
+    b.setAttribute('aria-label',name);
+    b.title=name;
+    Object.assign(b.style,{left:x/6.4+'%',top:y/1.72+'%',width:w/6.4+'%',height:h/1.72+'%'});
+    b.onclick=()=>act(id);
+    get('room').append(b);
+    if(id===focus)b.focus({preventScroll:true});
+  }
+}
+get('floor').onclick=()=>act('floors');
+get('light').onclick=()=>act('theme');
+get('reset').onclick=()=>act('reset');
+render();
+setInterval(()=>{if(!document.hidden)draw()},reduced?1000:160);
+</script>
+</html>
