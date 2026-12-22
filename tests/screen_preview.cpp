@@ -1,0 +1,155 @@
+// Headless LVGL smoke test. No hardware, pairing credentials or real notifications.
+#include <algorithm>
+#include <atomic>
+#include <cassert>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <lvgl.h>
+using std::min;
+using std::max;
+template<typename T> T constrain(T x,T lo,T hi){return max(lo,min(x,hi));}
+struct Preferences {void putBool(const char*,bool){} void putUInt(const char*,unsigned){}};
+struct Port {
+    void printf(const char*,...) {}
+    void println(const char* = "") {}
+} Serial;
+void *ps_malloc(size_t n){return malloc(n);}
+uint32_t millis(){return 700+lv_tick_get();}
+int64_t esp_timer_get_time(){return int64_t(millis())*1000;}
+uint32_t esp_random(){return 23;}
+bool deskHostOnline(){return true;}
+bool deskSend(const uint8_t *,size_t){return true;}
+extern "C" bool example_lvgl_lock(int){return true;}
+extern "C" void example_lvgl_unlock(){}
+extern "C" uint16_t lvgl_panel_last_rgb565(unsigned,unsigned){return 0;}
+void setCpuFrequencyMhz(unsigned){}
+unsigned getCpuFrequencyMhz(){return 80;}
+void setUpduty(int){}
+constexpr int LCD_PWM_MODE_255=255;
+int analogReadMilliVolts(int){return 1382;}
+#include "desk_ui.cpp"
+namespace board {
+#include "screen.inc"
+}
+static lv_color_t fb[640*172];
+static lv_disp_draw_buf_t displayBuffer;
+static lv_disp_drv_t driver;
+static lv_disp_t *display;
+static void flush(lv_disp_drv_t *drv,const lv_area_t*,lv_color_t*){lv_disp_flush_ready(drv);}
+void snapshot(const char *name) {
+    lv_obj_invalidate(lv_scr_act());
+    lv_refr_now(display);
+    lv_mem_monitor_t m;
+    lv_mem_monitor(&m);
+    printf("%s  LVGL free %u bytes, largest block %u\n",name,(unsigned)m.free_size,(unsigned)m.free_biggest_size);
+    char file[60];
+    snprintf(file,sizeof(file),"%s.rgb",name);
+    FILE *out=fopen(file,"wb");
+    assert(out && fwrite(fb,sizeof(fb),1,out)==1);
+    fclose(out);
+    assert(lv_mem_test()==LV_RES_OK);
+}
+void tap(int x,int y){
+    lv_obj_update_layout(lv_scr_act());
+    lv_point_t point={lv_coord_t(x),lv_coord_t(y)};
+    auto *o=lv_indev_search_obj(lv_scr_act(),&point);
+    assert(o);
+    lv_event_send(o,LV_EVENT_CLICKED,nullptr);
+}
+int main(){
+    setbuf(stdout,nullptr);
+    lv_init();
+    lv_disp_draw_buf_init(&displayBuffer,fb,nullptr,640*172);
+    lv_disp_drv_init(&driver);
+    driver.hor_res=640;driver.ver_res=172;driver.full_refresh=1;
+    driver.flush_cb=flush;driver.draw_buf=&displayBuffer;
+    display=lv_disp_drv_register(&driver);
+    board::ui_init(); board::dialog_init();
+    board::last_rx=1;board::primary=84;board::weekly=52;
+    board::credit_balance=1234;board::reset_cards=3;
+    board::states[0]=1;board::states[1]=0;
+    board::update_battery();board::refresh();deskTick(false,true);
+    tm when={};when.tm_hour=15;when.tm_min=51;when.tm_mon=11;when.tm_mday=22;when.tm_wday=2;
+    deskSetClock(when);
+    lv_label_set_text(board::clock_label,"12/22 15:51");
+    const uint8_t packet[]={0x15,1,1,2,1,3,7,0,5,1,0,6,5, 1,0,2,0,0,0,0,1,0,0,0,4,1};
+    deskReceive(packet,sizeof(packet));deskRefreshPets();
+    const uint8_t pref[]={0x10,1,2}, dock[]={0x14,2,0,0,0,0};
+    deskReceive(pref,sizeof(pref));deskReceive(dock,sizeof(dock));
+    snapshot("home");
+    tap(315,20);assert(view==View::Clock);snapshot("day");
+    board::enter_standby();snapshot("night");
+    assert(lv_obj_get_width(board::battery_fill)==lv_obj_get_width(board::standby_fill));
+    assert(lv_obj_get_width(board::standby_fill)==14);
+    when.tm_hour=23;when.tm_min=59;deskSetClock(when);redrawFlip(standbyTime,flipFrames);
+    snapshot("night2");
+    when.tm_hour=0;when.tm_min=0;when.tm_mday++;when.tm_wday++;
+    deskSetClock(when);redrawFlip(standbyTime,flipFrames);
+    assert(strstr(lv_label_get_text(standbyDate),"23"));
+    snapshot("midnight");
+    board::wake_screen();when.tm_hour=15;when.tm_min=51;when.tm_mday=22;when.tm_wday=2;
+    deskSetClock(when);redrawFlip(standbyTime,flipFrames);
+    tap(28,17);assert(view==View::Home);
+    tap(41,16);assert(floorIndex==1);snapshot("floor2");
+    tap(63,72);assert(selected==6);snapshot("kimi");
+    tap(550,80);assert(selected==5 && floorIndex==0);snapshot("pupu");
+    tap(550,80);tap(550,80);tap(550,80);tap(550,80);
+    assert(selected==1 && floorIndex==0);snapshot("claude");
+    tap(324,136);assert(deskAiVisible());snapshot("voice");
+    tap(25,19);assert(!deskAiVisible());
+    tap(577,128);assert(view==View::Inbox&&!boardList);snapshot("mac");
+    tap(381,16);assert(boardList);snapshot("empty");
+    Message item;
+    item.id=91;item.app=2;item.localTime=1703259812;
+    strcpy(item.text,"项目周报");item.titleLength=strlen(item.text);
+    strcpy(item.text+item.titleLength+1,"工作记录已整理完成，点击右上角按钮可在电脑上查看。");
+    assembly=item;strcpy(assembly.text+item.titleLength,item.body());
+    assemblyLength=item.titleLength+strlen(item.body());finishMessage();
+    snapshot("board");
+    tap(327,101);assert(view==View::Detail && inbox[0].seen && dockBadges[0]==2);snapshot("detail");
+    const uint8_t priv[]={0x10,0,2};deskReceive(priv,sizeof(priv));
+    assert(!*inbox[0].body() && !*inbox[0].title());
+    tap(16,15);assert(view==View::Inbox && boardList);
+    tap(19,13);assert(view==View::Home);
+    tap(477,14);assert(view==View::Apps);snapshot("apps");
+    tap(621,16);assert(!lv_obj_has_flag(board::settings_panel,LV_OBJ_FLAG_HIDDEN));snapshot("prefs");
+    auto *sw=lv_obj_get_child(board::settings_panel,3);
+    assert(sw && lv_obj_check_type(sw,&lv_switch_class));
+    lv_obj_clear_state(sw,LV_STATE_CHECKED);
+    lv_event_send(sw,LV_EVENT_VALUE_CHANGED,nullptr);
+    assert(!board::auto_standby && lv_obj_has_state(board::timeout_buttons[0],LV_STATE_DISABLED));
+    lv_obj_add_state(sw,LV_STATE_CHECKED);
+    lv_event_send(sw,LV_EVENT_VALUE_CHANGED,nullptr);
+    assert(board::auto_standby && !lv_obj_has_state(board::timeout_buttons[0],LV_STATE_DISABLED));
+    tap(246,125);assert(board::screen_timeout==11);
+    tap(115,125);assert(board::screen_timeout==10);
+    tap(21,16);assert(lv_obj_has_flag(board::settings_panel,LV_OBJ_FLAG_HIDDEN));
+    strcpy(board::dialog_buffer,"帮我整理这周的项目进度。");
+    board::render_dialog(1,0);snapshot("reply");board::dialog_on_disconnect();
+    for(int i=0;i<12;i++){inbox[i]=item;inbox[i].id=i+101;}
+    inboxCount=12;boardList=true;
+    for(int i=0;i<35;i++){
+        show(View::Home);show(View::Agent);show(View::Apps);show(View::Inbox);
+        assert(lv_mem_test()==LV_RES_OK);
+    }
+    snapshot("full");
+    lv_obj_scroll_to_y(inboxList,96,LV_ANIM_OFF);
+    lv_obj_update_layout(inboxList);
+    assert(lv_obj_get_scroll_y(inboxList)>0);
+    for(unsigned i=0;i<12;i++){
+        inbox[i].titleLength=0;
+        memset(inbox[i].text+1,'W',textCapacity);
+        inbox[i].text[0]=inbox[i].text[textCapacity+1]=0;
+    }
+    show(View::Inbox);
+    memset(board::dialog_buffer,'A',3000);
+    board::dialog_buffer[3000]=0;
+    board::render_dialog(2,1);
+    snapshot("longReply");
+    board::dialog_on_disconnect();
+    lv_mem_monitor_t memory;
+    lv_mem_monitor(&memory);
+    assert(memory.free_size>4096);
+    return 0;
+}

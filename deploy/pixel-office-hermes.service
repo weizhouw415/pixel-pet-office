@@ -1,0 +1,25 @@
+[Unit]
+Description=Pixel Office local gateway observer
+After=pixel-office.service
+Wants=pixel-office.service
+[Service]
+User=ubuntu
+Group=ubuntu
+ExecStart=/usr/bin/python3 -IsB /opt/pixel-office/current/clients/hermes.py --config /etc/pixel-office/fc.json
+UMask=0077
+RuntimeDirectory=pixel-office-hermes
+RuntimeDirectoryMode=0700
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=/home/ubuntu/.hermes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+MemoryMax=64M
+Restart=on-failure
+RestartSec=5
+[Install]
+WantedBy=multi-user.target

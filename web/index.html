@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f6f5ec">
+<title>像素办公室 · Pixel Office</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="/style.css">
+<script defer src="/art.js"></script><script defer src="/app.js"></script>
+</head>
+<body>
+<header><div class="wrap mast">
+  <div class="brand"><img src="/icon.svg" alt=""><strong>像素办公室</strong><span>PIXEL OFFICE</span></div>
+  <div class="controls"><span id="link" role="status">正在连接</span><button id="theme" aria-label="切换昼夜" title="切换昼夜">☾</button><button hidden id="logout">退出</button></div>
+</div></header>
+<main class="wrap">
+  <div class="bar">
+    <nav aria-label="楼层"><button id="first" aria-pressed="true">1F <b>一楼</b></button><button id="second" aria-pressed="false">2F <b>二楼</b></button></nav>
+    <div id="summary"></div><time id="today"></time>
+  </div>
+  <section class="case" aria-label="六席办公室">
+    <div class="screen"><canvas id="room" width="640" height="172" aria-label="像素办公室，点选工位查看状态"></canvas></div>
+    <div class="trim"><i></i><i></i><i></i><span>PIXEL OFFICE &nbsp; • &nbsp; 06</span><em></em></div>
+  </section>
+  <div id="gate" hidden>
+    <canvas id="bell" width="60" height="66" aria-hidden="true"></canvas>
+    <div><h1>进入办公室</h1><p>输入访问密码，查看实时工位和收发台。</p></div>
+    <form id="login"><label for="password" class="sr">访问密码</label><input id="password" autocomplete="current-password" type="password" placeholder="访问密码" required maxlength="128"><button class="primary">进入 <span>→</span></button><p role="alert" id="error"></p></form>
+  </div>
+  <div id="live" hidden>
+    <section><div class="sub"><h2>工位状态</h2><small id="stamp"></small></div><div id="roster"></div></section>
+    <section id="desk"><div class="sub"><h2><svg width="19" height="15" viewBox="0 0 19 15" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M1 1h17v13H1zM1 2l8.5 7L18 2"/></svg>收发台</h2><button id="all">全部动态 →</button></div>
+    <ol id="events"></ol></section>
+  </div>
+  <footer><span>640 × 172</span><span id="hint">时钟使用设备本地时间</span></footer>
+</main>
+<dialog id="detail"><button id="close" aria-label="关闭">×</button><div id="inside"></div></dialog>
+</body></html>

@@ -1,0 +1,7 @@
+{
+  "name": "pixel-pet-office",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": { "art": "node tools/build_art.cjs && node tools/build_interiors.cjs", "test": "node tests/art.cjs" },
+  "devDependencies": { "@napi-rs/canvas": "0.1.100", "playwright": "1.65.1" }
+}

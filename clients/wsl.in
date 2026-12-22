@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+test "$(uname -s)" = Linux || { echo "请在 WSL 的 Linux 终端中运行。"; exit 1; }
+command -v python3 >/dev/null || { echo "需要 python3"; exit 1; }
+dir="$HOME/.local/share/pixel-office"
+mkdir -p "$dir" "$HOME/.config/pixel-office"
+chmod 700 "$dir" "$HOME/.config/pixel-office"
+cat > "$dir/hermes.py.next" <<'OFFICE_REPORTER'
+__REPORTER__
+OFFICE_REPORTER
+python3 -m py_compile "$dir/hermes.py.next"
+mv "$dir/hermes.py.next" "$dir/hermes.py"
+python3 "$dir/hermes.py" --enroll --once </dev/tty
+if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
+  mkdir -p "$HOME/.config/systemd/user"
+  cat > "$HOME/.config/systemd/user/pixel-office.service" <<'UNIT'
+[Unit]
+Description=Pixel Office - Hermes status
+After=network.target
+[Service]
+Type=simple
+ExecStart=/usr/bin/env python3 "%h/.local/share/pixel-office/hermes.py"
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=true
+[Install]
+WantedBy=default.target
+UNIT
+  systemctl --user daemon-reload
+  systemctl --user enable pixel-office.service
+  systemctl --user restart pixel-office.service
+  systemctl --user is-active pixel-office.service
+else
+  cat > "$dir/start" <<'START'
+#!/bin/sh
+cd "$HOME/.local/share/pixel-office" || exit
+nohup python3 ./hermes.py </dev/null >>report.log 2>&1 &
+START
+  chmod 700 "$dir/start"
+  line='[ ! -x "$HOME/.local/share/pixel-office/start" ] || "$HOME/.local/share/pixel-office/start" # pixel-office'
+  profile="$HOME/.profile"
+  if [ -f "$HOME/.bash_profile" ]; then profile="$HOME/.bash_profile"; fi
+  if [ "$(basename "$SHELL")" = zsh ]; then profile="$HOME/.zprofile"; fi
+  grep -Fqx "$line" "$profile" 2>/dev/null || printf '\n%s\n' "$line" >> "$profile"
+  "$dir/start"
+  echo "未启用用户 systemd，已安装登录时启动。"
+fi
+echo "办公室已接入 https://pets.weizhou.wang/ 。只上报网关状态和活跃数量。"

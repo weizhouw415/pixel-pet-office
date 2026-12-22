@@ -1,0 +1,16 @@
+pets.weizhou.wang {
+	encode zstd gzip
+	request_body {
+		max_size 4KB
+	}
+	header {
+		Cache-Control "private, no-store"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		Content-Security-Policy "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+	}
+	reverse_proxy 127.0.0.1:8769 {
+		header_up X-Real-IP {remote_host}
+	}
+}

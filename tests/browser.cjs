@@ -1,0 +1,47 @@
+const { chromium } = require("playwright");
+const fs = require('node:fs');
+const assert = require('node:assert/strict');
+(async()=>{
+  const browser=await chromium.launch({headless:true,executablePath:process.env.OFFICE_CHROMIUM});
+  try{
+    const password=process.env.OFFICE_TEST_PASSWORD||fs.readFileSync(require('node:os').homedir()+'/Library/Application Support/PixelOffice/接入信息.txt','utf8').split('\n')[3];
+    delete process.env.OFFICE_TEST_PASSWORD;
+    assert(password);
+    const page=await browser.newPage({viewport:{width:1360,height:900}});
+    page.setDefaultTimeout(9000);
+    const errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    const url='https://pets.weizhou.wang/';
+    await page.goto(url,{waitUntil:'domcontentloaded'});
+    assert.equal(new URL(page.url()).origin,new URL(url).origin);
+    await page.waitForSelector('#gate');
+    const snap=name=>process.env.SCREEN_DIR?page.screenshot({path:process.env.SCREEN_DIR+'/'+name+'.png',fullPage:true}):null;
+    await snap('gate');
+    await page.locator('#password').fill(password);
+    await page.locator('#login button').click();
+    await page.waitForSelector('#roster button');
+    assert.deepEqual(await page.locator('#roster strong').allTextContents(),['Codex','Claude Code','Antigravity','Mini Harness','Hermes · 服务器','pupu']);
+    await snap('desktop');
+    await page.locator('#roster button').nth(3).click();
+    assert.ok((await page.locator('#inside').textContent()).includes('节点在线'));
+    await page.keyboard.press('Escape');
+    await page.locator('#second').click();
+    assert.deepEqual((await page.locator('#roster strong').allTextContents()).slice(0,2),['WorkBuddy','Gemini']);
+    await page.locator('#theme').click();
+    await snap('second');
+    await page.locator('#all').click();
+    await page.waitForSelector('#inside li');
+    await page.locator('#close').click();
+    await page.locator('#first').click();
+    await page.setViewportSize({width:390,height:844});
+    await snap('mobile');
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.reload();
+    await page.waitForSelector('#roster button');
+    await page.locator('#logout').click();
+    await page.waitForSelector('#gate');
+    assert.equal(await page.locator('#roster button').count(),0);
+    assert.deepEqual(errors,[]);
+    console.log('Browser OK: gate, session, roster, detail, floors, mail, lighting, mobile, sign out.');
+  }finally{await browser.close()}
+})().catch(e=>{console.error(e.message.split('\n')[0]);process.exitCode=1});

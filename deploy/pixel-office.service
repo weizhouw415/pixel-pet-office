@@ -1,0 +1,27 @@
+[Unit]
+Description=Pixel Office status center
+After=network.target
+[Service]
+User=pixel-office
+Group=pixel-office
+WorkingDirectory=/opt/pixel-office/current
+ExecStart=/usr/bin/python3 -IsB /opt/pixel-office/current/hub/office.py
+StateDirectory=pixel-office
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+MemoryMax=160M
+Restart=on-failure
+RestartSec=4
+[Install]
+WantedBy=multi-user.target
