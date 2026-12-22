@@ -70,9 +70,13 @@ async def test():
             try:
                 ticks=int(Path('/proc',str(sleeper.pid),'stat').read_text().split()[21])
                 for n in [2,0]:
-                    state=dict(pid=sleeper.pid, start_time=ticks, gateway_state='running',active_agents=n)
+                    state=dict(pid=sleeper.pid, start_time=ticks, gateway_state='running',active_agents=5)
                     (gateway/'gateway_state.json').write_text(json.dumps(state))
+                    status=gateway/'hooks/pixel-office/tasks.json'
+                    status.parent.mkdir(parents=True,exist_ok=True)
+                    status.write_text(json.dumps(dict(pid=sleeper.pid,ticks=ticks,at=time.monotonic(),tasks=n)))
                     await asyncio.to_thread(install,'cat "$HOME/installer" | bash',env,n==2)
+                    assert (status.parent/'handler.py').read_bytes()==Path('clients/task_hook.py').read_bytes()
                     f=home/'.config/pixel-office/hermes.json'
                     assert f.stat().st_mode&0o077==0
                     assert 'ephemeral-test-code' not in f.read_text()

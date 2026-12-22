@@ -1,0 +1,3 @@
+name: pixel_office
+description: Publish anonymous in-flight gateway turn counts locally
+events: ["gateway:startup", "agent:start", "agent:end"]

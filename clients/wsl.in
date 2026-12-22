@@ -11,7 +11,26 @@ __REPORTER__
 OFFICE_REPORTER
 python3 -m py_compile "$dir/hermes.py.next"
 mv "$dir/hermes.py.next" "$dir/hermes.py"
+__HOOK_FILES__
+config="$HOME/.config/pixel-office/hermes.json"
+home="${HERMES_HOME:-$HOME/.hermes}"
+if [ -f "$config" ]; then
+  home=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["home"])' "$config")
+fi
+test -d "$home" || { echo "找不到 Hermes 目录"; exit 1; }
+bash "$dir/install-hook.sh" "$home"
 python3 "$dir/hermes.py" --enroll --once </dev/tty
+# Stop only our old nohup reporter, which otherwise keeps the lock on upgrades.
+python3 - "$dir" <<'STOP'
+import os, signal, sys
+from pathlib import Path
+for pid in Path('/proc').glob('[0-9]*'):
+    try:
+        if (pid/'cwd').resolve() == Path(sys.argv[1]).resolve() and (pid/'cmdline').read_bytes() == b'python3\0./hermes.py\0':
+            os.kill(int(pid.name), signal.SIGTERM)
+    except OSError:
+        pass
+STOP
 if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
   mkdir -p "$HOME/.config/systemd/user"
   cat > "$HOME/.config/systemd/user/pixel-office.service" <<'UNIT'
@@ -47,4 +66,4 @@ START
   "$dir/start"
   echo "未启用用户 systemd，已安装登录时启动。"
 fi
-echo "办公室已接入 https://pets.weizhou.wang/ 。只上报网关状态和活跃数量。"
+echo "办公室已接入 https://pets.weizhou.wang/ 。只上报状态和进行中的任务数。请在任务结束后执行 hermes gateway restart 加载插件。"

@@ -44,6 +44,7 @@ ln -sfn "$rel" "$base/current"
 install -m 644 deploy/pixel-office*.service /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable pixel-office pixel-office-hermes
+sudo -u ubuntu bash "$rel/clients/install-hook.sh" /home/ubuntu/.hermes
 systemctl restart pixel-office pixel-office-hermes
 if ! curl -fsS --retry 6 --retry-connrefused --retry-delay 1 'http://127.0.0.1:8769/healthz'; then
   if test -n "$prev"; then

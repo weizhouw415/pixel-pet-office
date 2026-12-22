@@ -38,7 +38,7 @@
 curl -fsSL https://pets.weizhou.wang/install-wsl.sh | bash
 ```
 
-按提示输入一次性配对码，输入不会回显。配对只允许写入一楼 pupu（WSL）。首次成功后，配置保存在 `~/.config/pixel-office/hermes.json`。同一用户重复安装会复用它。不要删除配置或复制到其他电脑。网关需要单独启动，采集器不会操作 Hermes。
+按提示输入一次性配对码，输入不会回显。配对只允许写入一楼 pupu（WSL）。首次成功后，配置保存在 `~/.config/pixel-office/hermes.json`。同一用户重复安装会复用它。不要删除配置或复制到其他电脑。首次安装或更新后，等任务结束再执行 `hermes gateway restart` 加载事件插件。
 
 - 已启用 systemd 用户服务时，运行 `systemctl --user status pixel-office.service` 检查。停止上报用 `systemctl --user disable --now pixel-office.service`。
 - 没有用户服务时，安装器在当前用户的登录脚本中增加一行启动命令。日志在 `~/.local/share/pixel-office/report.log`。移除带有 `# pixel-office` 的一行可取消下次登录启动。
@@ -54,7 +54,7 @@ curl -fsSL https://pets.weizhou.wang/install-wsl.sh | bash
 | Mini Harness | 本地控制器的在线工作节点、当前占用和任务库的等待确认、近期完成及失败记录。所有节点合用一个工位。 |
 | Antigravity、Kimi、QwenWorkCN | 读取本机会话或运行记录，过滤陈旧状态。 |
 | Gemini、DoubaoWork | 检测应用进程。在线表示程序已打开，无法由此判断任务忙闲。 |
-| 两个远端 Hermes | 读取各自的 gateway_state.json，核实 Linux 进程和启动时刻，再读 active_agents。独立的 CLI 进程不计入网关工作量。 |
+| 两个远端 Hermes | 读取各自的 gateway_state.json，核实 Linux 进程和启动时刻，再读取当前进程的任务事件快照。独立的 CLI 进程不计入网关工作量。 |
 
 WSL 与服务器网关每 2 秒检查一次，变化立即上报，稳定时每 10 秒一次心跳。中心按收件时间判定，超过 35 秒标记中断。待接入、明确离线、未知分开处理。小板通过 Mac 收发，Mac 断连超过 12 秒后不再沿用旧状态。
 
@@ -104,4 +104,4 @@ node tests/preview_sheet.cjs build/screens docs/inner-pages.png
 
 Codex 和 Claude 的事件钩子由原 PixelPetStation 桌面桥加载。项目中 `mac/pet_event.py` 与 `mac/pixel_station_bridge.py` 保存本次使用的版本，运行目录仍在本机的 PixelPetStation 应用支持目录。Codex 的 Interrupt 表示中断，显示为空闲。
 
-pupu 使用 WSL 的 Hermes 网关 `gateway_state.json` 中的 `active_agents` 计算工作状态。采集器每 2 秒检查一次，变化时上报，稳定时每 10 秒发送心跳。Mac 采集器每 5 秒同步远端状态，实际显示还会受网络和设备刷新影响。活跃 Agent 数量不是任务名称，也不能保证任务结束后网关立即将计数清零。
+pupu 与服务器 Hermes 都通过 hooks/pixel-office 监听 agent:start 和 agent:end，按尚未结束的网关请求统计，取消或提前返回时自动清理。等待用户确认期间若请求仍未返回也算进行中。独立 CLI、定时任务与脱离请求的后台工作不在此范围。插件每 10 秒写一次本地心跳，超过 30 秒或版本过旧显示未知。采集器每秒检查，变化时上报，每 10 秒保活。Mac 每 5 秒同步。服务器安装或升级插件后需在空闲时执行 systemctl --user restart hermes-gateway。

@@ -37,7 +37,7 @@ class Center:
         self.sessions = {}
         self.failures = defaultdict(deque)
 
-    def update(self, device, batch):
+    def update(self, device, batch, *, legacy=False):
         if type(batch) is not dict or set(batch) != SCOPE[device]:
             raise web.HTTPBadRequest()
         for key, v in batch.items():
@@ -48,6 +48,8 @@ class Center:
         now = int(time.time())
         with self.db:
             for key, (state, busy, total) in batch.items():
+                if legacy and state in (0, 1):
+                    state, busy = 6, 0
                 prev = self.db.execute("select state,seen,changed from latest where id=?", (key,)).fetchone()
                 transition = not prev or prev[0] != state or prev[1] < now - TTL
                 if transition:
@@ -91,7 +93,8 @@ class Center:
         else:
             secret = self.cfg[device]
         self.check(r, secret, r.headers.get("Authorization"))
-        self.update(device, await body(r))
+        legacy = device in ('fc', 'wsl') and r.headers.get('X-Office-Source') != 'turns-v1'
+        self.update(device, await body(r), legacy=legacy)
         # Only the Mac, which feeds the display, needs the response snapshot.
         return web.json_response(self.snapshot() if device == 'mac' else {"ok": True})
 

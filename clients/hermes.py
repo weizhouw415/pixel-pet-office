@@ -37,7 +37,11 @@ def observe(home, proc=Path('/proc')):
             return [4, 0, 0]
         if state in ('stopped','exited'):
             return [5, 0, 0]
-        count = d.get('active_agents')
+        snapshot = json.loads((home/'hooks/pixel-office/tasks.json').read_text())
+        if (snapshot['pid'] != pid or snapshot['ticks'] != int(fields[19])
+                or not 0 <= time.monotonic() - snapshot['at'] <= 30):
+            return [6, 0, 0]
+        count = snapshot['tasks']
         if state != 'running' or type(count) is not int or count < 0:
             return [6, 0, 0]
         return [int(count > 0), min(count, 254), 0]
@@ -53,7 +57,7 @@ def post(origin, route, token, data):
         url.hostname, url.port, timeout=6)
     try:
         conn.request('POST', '/api/' + route, json.dumps(data),
-                     {'Authorization': 'Bearer ' + token, 'Content-Type':'application/json'})
+                     {'Authorization': 'Bearer ' + token, 'Content-Type':'application/json', 'X-Office-Source':'turns-v1'})
         res = conn.getresponse()
         if res.status != 200:
             raise RuntimeError('HTTP ' + str(res.status))
@@ -110,7 +114,7 @@ def run(path, once=False):
                 time.sleep(5)
         if once:
             return 0
-        time.sleep(2)
+        time.sleep(1)
 
 
 if __name__ == '__main__':

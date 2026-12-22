@@ -46,7 +46,11 @@ def observe(home, proc=Path('/proc')):
             return [4, 0, 0]
         if state in ('stopped','exited'):
             return [5, 0, 0]
-        count = d.get('active_agents')
+        snapshot = json.loads((home/'hooks/pixel-office/tasks.json').read_text())
+        if (snapshot['pid'] != pid or snapshot['ticks'] != int(fields[19])
+                or not 0 <= time.monotonic() - snapshot['at'] <= 30):
+            return [6, 0, 0]
+        count = snapshot['tasks']
         if state != 'running' or type(count) is not int or count < 0:
             return [6, 0, 0]
         return [int(count > 0), min(count, 254), 0]
@@ -62,7 +66,7 @@ def post(origin, route, token, data):
         url.hostname, url.port, timeout=6)
     try:
         conn.request('POST', '/api/' + route, json.dumps(data),
-                     {'Authorization': 'Bearer ' + token, 'Content-Type':'application/json'})
+                     {'Authorization': 'Bearer ' + token, 'Content-Type':'application/json', 'X-Office-Source':'turns-v1'})
         res = conn.getresponse()
         if res.status != 200:
             raise RuntimeError('HTTP ' + str(res.status))
@@ -119,7 +123,7 @@ def run(path, once=False):
                 time.sleep(5)
         if once:
             return 0
-        time.sleep(2)
+        time.sleep(1)
 
 
 if __name__ == '__main__':
@@ -136,7 +140,94 @@ if __name__ == '__main__':
 OFFICE_REPORTER
 python3 -m py_compile "$dir/hermes.py.next"
 mv "$dir/hermes.py.next" "$dir/hermes.py"
+cat > "$dir/task_hook.py" <<'OFFICE_FILE'
+"""Hermes runs both events inline in the message handler's asyncio task."""
+import asyncio
+import json
+import os
+import time
+from pathlib import Path
+
+_path = Path(__file__).resolve().parent / 'tasks.json'
+_running = set()
+_timer = None
+
+
+def _publish():
+    global _timer
+    if _timer is not None:
+        _timer.cancel()
+    _timer = asyncio.get_running_loop().call_later(10, _publish)
+    try:
+        ticks = int(Path('/proc/self/stat').read_text().rsplit(')', 1)[1].split()[19])
+        data = dict(pid=os.getpid(), ticks=ticks, at=time.monotonic(), tasks=len(_running))
+        tmp = _path.with_suffix('.next')
+        tmp.write_text(json.dumps(data))
+        tmp.replace(_path)
+    except (OSError, IndexError, ValueError):
+        # Fail closed on the observer side when the heartbeat expires.
+        pass
+
+
+def _finish(task):
+    if task in _running:
+        _running.remove(task)
+        _publish()
+
+
+async def handle(event_type, context):
+    # Never read the message, response or session identifiers.
+    task = asyncio.current_task()
+    if event_type == 'gateway:startup':
+        _publish()
+    elif event_type == 'agent:start' and task not in _running:
+        _running.add(task)
+        task.add_done_callback(_finish)  # includes cancellation and early returns
+        _publish()
+    elif event_type == 'agent:end':
+        task.remove_done_callback(_finish)
+        _finish(task)
+OFFICE_FILE
+cat > "$dir/HOOK.yaml" <<'OFFICE_FILE'
+name: pixel_office
+description: Publish anonymous in-flight gateway turn counts locally
+events: ["gateway:startup", "agent:start", "agent:end"]
+OFFICE_FILE
+cat > "$dir/install-hook.sh" <<'OFFICE_FILE'
+#!/bin/bash
+set -eu
+umask 077
+src=$(dirname "$0")
+dest="$1/hooks/pixel-office"
+mkdir -p "$dest"
+chmod 700 "$dest"
+for file in handler.py HOOK.yaml; do
+  input=$file
+  if [ "$file" = handler.py ]; then input=task_hook.py; fi
+  install -m 600 "$src/$input" "$dest/$file.next"
+  mv "$dest/$file.next" "$dest/$file"
+done
+OFFICE_FILE
+
+config="$HOME/.config/pixel-office/hermes.json"
+home="${HERMES_HOME:-$HOME/.hermes}"
+if [ -f "$config" ]; then
+  home=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["home"])' "$config")
+fi
+test -d "$home" || { echo "找不到 Hermes 目录"; exit 1; }
+bash "$dir/install-hook.sh" "$home"
 python3 "$dir/hermes.py" --enroll --once </dev/tty
+# Stop only our old nohup reporter, which otherwise keeps the lock on upgrades.
+python3 - "$dir" <<'STOP'
+import os, signal, sys
+from pathlib import Path
+for pid in Path('/proc').glob('[0-9]*'):
+    try:
+        if (pid/'cwd').resolve() == Path(sys.argv[1]).resolve() and (pid/'cmdline').read_bytes() == b'python3\0./hermes.py\0':
+            os.kill(int(pid.name), signal.SIGTERM)
+    except OSError:
+        pass
+STOP
 if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
   mkdir -p "$HOME/.config/systemd/user"
   cat > "$HOME/.config/systemd/user/pixel-office.service" <<'UNIT'
@@ -172,4 +263,4 @@ START
   "$dir/start"
   echo "未启用用户 systemd，已安装登录时启动。"
 fi
-echo "办公室已接入 https://pets.weizhou.wang/ 。只上报网关状态和活跃数量。"
+echo "办公室已接入 https://pets.weizhou.wang/ 。只上报状态和进行中的任务数。请在任务结束后执行 hermes gateway restart 加载插件。"

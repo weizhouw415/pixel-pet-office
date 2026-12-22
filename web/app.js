@@ -8,8 +8,8 @@ const reasons=[
   '来自这台 Mac 的 Claude Code 任务事件。',
   '使用 Antigravity 的会话摘要状态。过期的运行记录不计为正在工作。',
   '统计 Mini Harness 已连接的工作节点和当前执行的任务。一个 Mini Harness 工位可管理多个节点。',
-  '来自 Flag Command 所在服务器的 Hermes 网关。根据网关进程和活跃 Agent 数量更新。',
-  '运行在 Windows 的 WSL 中的 Hermes 网关。与服务器 Hermes 分开上报，WSL 休眠期间心跳会中断。',
+  '来自 Flag Command 所在服务器的 Hermes 网关。按网关任务开始、结束和取消事件更新。',
+  '运行在 Windows 的 WSL 中的 Hermes 网关。按任务开始和结束事件更新。若持续未知，请更新 WSL 采集器并重启网关。',
   '读取 WorkBuddy 的运行任务和自动化执行状态。历史会话的 active 标记不会单独算作工作中。',
   '此工位可以确认 Gemini 应用是否在运行，暂时无法区分思考中和空闲。',
   '来自 Mac 上 Kimi 的本地会话状态。',
@@ -120,7 +120,7 @@ function renderDialog(){
   info.append(el('h1',title(i)),tag);header.append(portrait(i,5),info);
   inner.append(header,el('p',reasons[i]));
   if(i===3&&v?.link==='live'&&connected)inner.append(el('h2',v.total+' 个节点在线 · '+v.busy+' 个活跃任务'));
-  if((i===4||i===5)&&state(i)===1)inner.append(el('h2',v.busy+' 个活跃 Agent'));
+  if((i===4||i===5)&&state(i)===1)inner.append(el('h2',v.busy+' 个进行中的任务'));
   if(i===5&&v?.link==='new')inner.append(el('p','在 WSL 中运行安装脚本并输入一次性配对码。首次上报后会自动入座。'));
   if(v?.seen)inner.append(el('small','最近上报 '+new Date(v.seen*1000).toLocaleString()));
   inner.append(events(5,i));

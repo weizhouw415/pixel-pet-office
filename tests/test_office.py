@@ -1,3 +1,4 @@
+import asyncio, runpy, time
 import json
 import unittest
 import tempfile
@@ -47,7 +48,7 @@ class Api(AioHTTPTestCase):
                                   ('wsl',token,{'hermes-wsl':[True,1,0]},400),
                                   ('wsl',token,{'hermes-wsl':[1,2,0]},200),
                                   ('fc','fc',{'hermes-fc':[0,0,0]},200)]:
-            post=await self.client.post('/api/report/'+dev,headers=header(key),json=body)
+            post=await self.client.post('/api/report/'+dev,headers={**header(key),'X-Office-Source':'turns-v1'},json=body)
             self.assertEqual(post.status,code)
             if code==200:
                 self.assertEqual(await post.json(),{'ok':True})
@@ -60,13 +61,35 @@ class Api(AioHTTPTestCase):
         self.assertEqual(len(data),24)
         self.assertEqual((data[5],data[7],data[18],data[22],data[23]),(0,1,2,4,1))
         self.assertEqual(collector.frame(mac,{})[5],6)
+        await self.client.post('/api/report/wsl',headers=header(token),json={'hermes-wsl':[1,9,0]})
+        seat=(await (await self.client.post('/api/report/mac',headers=header('mac'),json=mac)).json())['seats']['hermes-wsl']
+        self.assertEqual((seat['state'],seat['busy']),(6,0))
 
     async def test_installer(self):
         r=await self.client.get('/install-wsl.sh')
         source=office.ROOT/'clients'
-        expected=(source/'wsl.in').read_text().replace('__REPORTER__',(source/'hermes.py').read_text())
+        expected=runpy.run_path(str(source.parent/'tools/build-installer.py'))['render'](source)
         self.assertEqual(await r.text(),expected)
         self.assertIn('getpass.getpass',expected)
+
+
+class Turns(unittest.IsolatedAsyncioTestCase):
+    async def test_parallel_cancel_and_normal_end(self):
+        from clients import task_hook as hook
+        async def run():
+            await hook.handle('agent:start', {})
+            await asyncio.sleep(60)
+        with patch.object(hook, '_publish'):
+            await hook.handle('agent:start', {})
+            other=asyncio.create_task(run())
+            await asyncio.sleep(0)
+            self.assertEqual(len(hook._running),2)
+            await hook.handle('agent:end', {})
+            self.assertEqual(len(hook._running),1)
+            other.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await other
+            self.assertFalse(hook._running)
 
 
 class State(unittest.TestCase):
@@ -94,7 +117,14 @@ class State(unittest.TestCase):
             (p/'stat').write_text('21 (hermes) S '+'0 '*18+'1234 0')
             (p/'cmdline').write_bytes(b'python\0-m\0hermes_cli.main\0gateway\0')
             d=dict(pid=21,start_time=1234,gateway_state='running',active_agents=0)
-            for patch_,expected in [({},[0,0,0]),({'active_agents':3},[1,3,0]),({'start_time':321},[5,0,0]),
+            path.write_text(json.dumps(d))
+            status=home/'hooks/pixel-office/tasks.json'
+            status.parent.mkdir(parents=True)
+            self.assertEqual(hermes.observe(home,proc),[6,0,0])
+            for age,ticks,n,expected in [(35,1234,1,6),(0,1235,1,6),(0,1234,2,1),(0,1234,0,0)]:
+                status.write_text(json.dumps(dict(pid=21,ticks=ticks,at=time.monotonic()-age,tasks=n)))
+                self.assertEqual(hermes.observe(home,proc)[0],expected)
+            for patch_,expected in [({},[0,0,0]),({'active_agents':3},[0,0,0]),({'start_time':321},[5,0,0]),
                                 ({'gateway_state':'error'},[4,0,0]),({'pid':33},[5,0,0])]:
                 path.write_text(json.dumps({**d,**patch_}))
                 self.assertEqual(hermes.observe(home,proc),expected)

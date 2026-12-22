@@ -4,11 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 keys="$HOME/Library/Application Support/PixelOffice"
 test -s "$keys/verification.local"
-python3 - <<'PY'
-from pathlib import Path
-d=Path('clients')
-assert (d/'install-wsl.sh').read_text()==(d/'wsl.in').read_text().replace('__REPORTER__',(d/'hermes.py').read_text())
-PY
+python3 tools/build-installer.py
 bash -n clients/install-wsl.sh
 COPYFILE_DISABLE=1 tar --no-xattrs --exclude='__pycache__' --exclude='*.pyc' -czf - \
   hub clients web deploy -C "$keys" verification.local | \
