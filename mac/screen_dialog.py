@@ -1,4 +1,6 @@
 """Authenticated screen dialogue over the Bluetooth helper; no text is logged."""
+from pathlib import Path
+import json,subprocess
 import base64,queue,re,secrets,struct,threading
 
 _sender=None
@@ -36,6 +38,44 @@ def status(target,text):
     frame=struct.pack('<BIBHH',4,ident,target,0,len(data))+data
     return _sender([base64.b64encode(frame).decode('ascii')])
 
+def extra_clusters(text):
+    # Keep variation selectors, skin tones and joined emoji on one tile.
+    import unicodedata
+    group=''
+    for c in text:
+        if group and (unicodedata.combining(c) or c in '\ufe0f\ufe0e\u200d' or group.endswith('\u200d')
+                      or 0x1f3fb<=ord(c)<=0x1f3ff):
+            group+=c
+        else:
+            if group:yield group
+            group=c
+    if group:yield group
+
+
+def render_reply(text, ident, target):
+    groups=list(extra_clusters(text))
+    missing=list(dict.fromkeys(s for s in groups if not supported(s)))[:48]
+    if not missing:return text,[]
+    try:
+        result=subprocess.run([str(Path(__file__).with_name('GlyphRaster'))],
+            input=json.dumps(missing).encode(),capture_output=True,timeout=3,check=True)
+        tiles=json.loads(result.stdout)
+    except (OSError,ValueError,subprocess.SubprocessError):
+        tiles={}
+    frames=[]
+    replacements={}
+    for s in missing:
+        if s not in tiles:continue
+        raw=base64.b64decode(tiles[s])
+        if len(raw)!=65:continue
+        slot=len(frames)
+        replacements[s]=chr(0xe000+slot)
+        packet=struct.pack('<BIBHH',5,ident,target,slot,len(raw))+raw
+        frames.append(base64.b64encode(packet).decode('ascii'))
+    # If the Mac cannot draw a particular symbol, identify it instead of sending '?'.
+    return ''.join(s if supported(s) else replacements.get(s,'[U+%04X]' % ord(s[0])) for s in groups),frames
+
+
 def _show_page(mode,target,text,timeout=1800):
     if mode not in (1,2,3) or target not in range(11):return None
     text=text.replace('\t','    ').replace('\r','')
@@ -43,15 +83,19 @@ def _show_page(mode,target,text,timeout=1800):
     if mode==1 and (not supported(text) or len(text.encode('utf-8'))>2500):
         show(3,target,'识别文字含有屏幕不支持的字符或太长，请取消并重新录音。',timeout=120)
         return None
-    text=''.join(c if supported(c) else '?' for c in text)
+    ident=secrets.randbits(32)
+    frames=[]
+    if mode==2:
+        text,frames=render_reply(text,ident,target)
+    elif mode==3:
+        text=''.join(c if supported(c) else ' ' for c in text)
     data=text.encode('utf-8')
     if len(data)>3000:
         data=data[:2900].decode('utf-8','ignore').encode('utf-8')+'\n\n（内容过长，已截断）'.encode('utf-8')
-    ident=secrets.randbits(32);waiter=queue.Queue(maxsize=1)
+    waiter=queue.Queue(maxsize=1)
     with _lock:_pending[ident]=waiter
     try:
         if not _sender:return None
-        frames=[]
         for offset in range(0,max(len(data),1),100):
             header=struct.pack('<BIBHH',mode,ident,target,offset,len(data))
             frames.append(base64.b64encode(header+data[offset:offset+100]).decode('ascii'))
@@ -126,10 +170,17 @@ def _result_pages(text):
     size = 0
     for style, row in _markdown_rows(text):
         while row:
-            prefix = row.encode('utf-8')[:1000].decode('utf-8', 'ignore')
+            budget=0
+            length_chars=0
+            for group in extra_clusters(row):
+                width=len(group.encode()) if supported(group) else 10
+                if budget+width>1000:break
+                budget+=width
+                length_chars+=len(group)
+            prefix=row[:length_chars]
             row = row[len(prefix):]
             entry = style + '|' + prefix
-            length = len(entry.encode('utf-8')) + 1
+            length = budget + 3
             if page and (size + length > 2400 or len(page) == 12):
                 pages.append('\n'.join(page))
                 page, size = [], 0
@@ -140,12 +191,13 @@ def _result_pages(text):
     return pages
 
 
-def show(mode,target,text,timeout=1800):
+def show(mode,target,text,timeout=1800,resumable=False):
     if mode!=2:return _show_page(mode,target,text,timeout)
     pages = _result_pages(text)
     page = 0
     while True:
-        display = f'PAGE {page+1}/{len(pages)}\n' + pages[page]
+        kind='CHAT' if resumable else 'PAGE'
+        display = f'{kind} {page+1}/{len(pages)}\n' + pages[page]
         action = _show_page(mode,target,display,timeout)
         if action==4:page=max(0,page-1)
         elif action==5:page=min(len(pages)-1,page+1)

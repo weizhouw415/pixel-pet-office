@@ -57,6 +57,8 @@ def run_claude(text,workspace,session):
     return str(result.get('result') or '任务已完成，但没有文本输出。'),thread
 
 def run_voice(page,encoded):
+    resume=bool(page & 128)
+    page=page & 127
     if not BUSY.acquire(timeout=5):return
     wavpath=None
     previous=None
@@ -79,7 +81,10 @@ def run_voice(page,encoded):
         if not text:raise RuntimeError('没有识别到语音，请重试。')
         if screen_dialog.show(1,page,text)!=1:return
         screen_dialog.status(page,'任务处理中，请稍候。')
-        previous=SESSIONS.pop(page,None)
+        if resume and page not in SESSIONS:
+            raise RuntimeError('上一段会话已断开，请重新开始。')
+        previous=SESSIONS.pop(page,None) if resume else None
+        if not resume:SESSIONS.pop(page,None)
         if previous:workspace,session=previous
         else:
             (ROOT/'tasks').mkdir(parents=True,exist_ok=True,mode=0o700)
@@ -90,7 +95,7 @@ def run_voice(page,encoded):
         else:
             answer,session=dispatch(page,text,workspace,session)
         # Continuing is explicitly chosen on the result screen.
-        if screen_dialog.show(2,page,answer)==3:SESSIONS[page]=(workspace,session)
+        if screen_dialog.show(2,page,answer,resumable=bool(session))==3 and session:SESSIONS[page]=(workspace,session)
     except Exception as exc:
         if previous:SESSIONS[page]=previous
         print('语音任务未完成:',type(exc).__name__,flush=True)
@@ -102,5 +107,5 @@ def run_voice(page,encoded):
         BUSY.release()
 
 def accept_voice(page,encoded):
-    if page not in range(11):return
+    if page not in range(256) or (page & 127)>=11:return
     threading.Thread(target=run_voice,args=(page,encoded),daemon=True).start()

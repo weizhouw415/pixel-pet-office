@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import secrets
+import re
 import sqlite3
 import time
 from collections import defaultdict, deque
@@ -36,6 +37,7 @@ class Center:
         CREATE TABLE IF NOT EXISTS enrolled(device TEXT PRIMARY KEY, token TEXT);
         """)
         self.jobs, self.listeners = {}, {}
+        self.supports_resume = {}
         self.sessions = {}
         self.failures = defaultdict(deque)
 
@@ -109,7 +111,10 @@ class Center:
         op = data.get('op')
         if actor == 'mac' and op == 'ready':
             return web.json_response(dict(online=now-self.listeners.get(target,-100) <= 12,
-                                          busy=bool(job)))
+                                          busy=bool(job),resume=self.supports_resume.get(target,False)))
+        session=data.get('session')
+        if session is not None and (type(session) is not str or not re.fullmatch('[a-f0-9]{32}',session)):
+            raise web.HTTPBadRequest()
         if actor == 'mac' and op == 'submit':
             text = data.get('text')
             if not isinstance(text,str) or not text.strip() or "\0" in text or not valid_size(text,2500):
@@ -119,26 +124,36 @@ class Center:
             if now-self.listeners.get(target,-100) > 12:
                 raise web.HTTPServiceUnavailable()
             job = dict(id=secrets.token_hex(16),state='new',text=text,expires=now+20)
+            if session is not None:
+                if not self.supports_resume.get(target):
+                    raise web.HTTPServiceUnavailable()
+                job['session']=session
             self.jobs[target] = job
             return web.json_response({'id':job['id']})
         if actor != 'mac' and op == 'take':
             self.listeners[target] = now
+            self.supports_resume[target]=data.get('resume') is True
             if not job or job['state'] != 'new':
                 return web.json_response({})
+            if 'session' in job and not self.supports_resume[target]:
+                raise web.HTTPConflict()
             job.update(state='running',expires=now+620)
-            return web.json_response(dict(id=job['id'],text=job.pop('text')))
+            payload=dict(id=job['id'],text=job.pop('text'))
+            if 'session' in job:payload['session']=job.pop('session')
+            return web.json_response(payload)
         if not job or data.get('id') != job['id']:
             raise web.HTTPNotFound()
         if actor != 'mac' and op == 'finish' and job['state']=='running':
             reply = data.get('reply')
             if not isinstance(reply,str) or not valid_size(reply,3000):
                 raise web.HTTPBadRequest()
+            if session is not None:job['session']=session
             job.update(state='done',reply=reply,expires=now+45)
             return web.json_response({'ok':True})
         if actor == 'mac' and op == 'result':
             if job['state']=='done':
                 del self.jobs[target]
-                return web.json_response({'reply':job['reply']})
+                return web.json_response({k:job[k] for k in ('reply','session') if k in job})
             return web.json_response({'state':job['state']})
         raise web.HTTPBadRequest()
 

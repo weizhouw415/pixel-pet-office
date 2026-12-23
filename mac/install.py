@@ -23,7 +23,9 @@ for module in modules:
 import tempfile
 with tempfile.TemporaryDirectory() as tmp:
     tmp=Path(tmp)
-    for swift in ('PixelPetBluetooth','SeatLabels'):
+    from label_app import package
+    package(station,source)
+    for swift in ('PixelPetBluetooth','GlyphRaster'):
         subprocess.run(['swiftc','-O',str(source/(swift+'.swift')),'-o',str(tmp/swift)],check=True)
     saved=backup/time.strftime('voice-%Y%m%d-%H%M%S')
     saved.mkdir(mode=0o700)
@@ -32,7 +34,9 @@ with tempfile.TemporaryDirectory() as tmp:
         if dest.exists():shutil.copy2(dest,saved/dest.name)
     shutil.copy2(tmp/'PixelPetBluetooth',binary)
     subprocess.run(['codesign','--force','--sign','-',str(app)],check=True)
-    shutil.copy2(tmp/'SeatLabels',station/'SeatLabels')
+    for helper in ('GlyphRaster',):
+        if (station/helper).exists():shutil.copy2(station/helper,saved/helper)
+        shutil.copy2(tmp/helper,station/helper)
     for current,dest in modules.items():
         shutil.copyfile(current,dest.with_suffix('.next'))
         dest.with_suffix('.next').replace(dest)

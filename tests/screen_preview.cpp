@@ -162,6 +162,27 @@ int main(){
     assert(!strcmp(lv_label_get_text(board::dialog_right),"复制并打开"));
     board::dialog_on_disconnect();
     board::dialog_target=5;board::render_dialog(1,5);snapshot("reply");board::dialog_on_disconnect();
+    assert(!strcmp(lv_label_get_text(board::dialog_pet_name),"pupu"));
+    strcpy(board::dialog_buffer,"PAGE 1/1\nP|任务已接收");
+    board::render_dialog(2,5);
+    assert(lv_obj_has_flag(lv_obj_get_parent(board::dialog_right),LV_OBJ_FLAG_HIDDEN));
+    uint8_t tile[65]={14,255,255,255,255};
+    board::setTile(75,0,tile);
+    lv_font_glyph_dsc_t glyph={};
+    assert(lv_font_get_glyph_dsc(&board::replyFont,&glyph,0xe000,0) && glyph.adv_w==14);
+    assert(lv_font_get_glyph_bitmap(glyph.resolved_font,0xe000)[0]==255);
+    strcpy(board::dialog_buffer,"CHAT 1/1\nP|听到啦~ (^_^) ");
+    if(FILE *tiles=fopen("tiles.bin","rb")){
+        unsigned index=0;
+        while(fread(tile,1,65,tiles)==65)board::setTile(75,index++,tile);
+        fclose(tiles);
+        FILE *msg=fopen("tiles.txt","rb");assert(msg);
+        char *body=strchr(board::dialog_buffer,'|')+1;
+        size_t n=fread(body,1,500,msg);body[n]=0;fclose(msg);
+    }
+    board::render_dialog(2,5);
+    assert(!lv_obj_has_flag(lv_obj_get_parent(board::dialog_right),LV_OBJ_FLAG_HIDDEN));
+    snapshot("pupu-chat");board::dialog_on_disconnect();
     for(int i=0;i<12;i++){inbox[i]=item;inbox[i].id=i+101;}
     inboxCount=12;boardList=true;
     for(int i=0;i<35;i++){

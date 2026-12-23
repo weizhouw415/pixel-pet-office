@@ -509,7 +509,7 @@ void renderAgent() {
     auto *card=block(seatInfo,182,40,450,126);
     colorBlock(card,0xfff5d7,0x854a2d,6);
     const char *src=selected==4?"Linux":selected==5?"Windows / WSL":"Mac";
-    snprintf(line,sizeof(line),"%s    /    %s",selected==5?"Hermes":names[selected],src);
+    snprintf(line,sizeof(line),"%s    /    %s",names[selected],src);
     text(card,14,9,line,pen);
     auto *tag=block(card,345,6,90,25);
     colorBlock(tag,recording?amber:stateColors[state],0,3);
@@ -567,6 +567,20 @@ void renderAgent() {
             if(!officeReceived||!cloud||state>=5)strcpy(line,"暂无最新数据");
             else snprintf(line,sizeof(line),"活跃任务   %u",loads[selected]);
         }else strcpy(line,selected==6||selected==9?"可用积分    --":"剩余额度    --");
+        if(!q.kind){
+            if(selected==1)strcpy(line,"额度未返回  /  查看模型网关");
+            if(selected==6 || selected==9)strcpy(line,"打开应用的账户菜单同步积分");
+            if(selected==7)strcpy(line,"额度未返回  /  查看模型账户");
+            if(selected==8 || selected==10)strcpy(line,"未获取到账户额度");
+        }
+        if(q.kind==2 && q.reset[0]){
+            time_t stamp=q.reset[0];struct tm date;
+            if(gmtime_r(&stamp,&date)){
+                char synced[32];
+                strftime(synced,sizeof(synced),"%m/%d %H:%M",&date);
+                text(card,257,44,synced,pencil);
+            }
+        }
         text(card,15,44,line,accent);
         strcpy(line,!officeReceived?"等待 Mac 同步":(selected==4||selected==5)?"确认后发送到远程助手":selected>=8?"确认后在 Mac 打开应用":"点击或按实体键录音");
     }
@@ -1099,7 +1113,7 @@ int deskVoiceTarget(){
     return selected;
 }
 const char *deskVoiceName(unsigned id){
-    static const char *labels[]={"CODEX","CLAUDE","AGY","MINI","HERMES FC","HERMES WSL","BUDDY","GEMINI","KIMI","QWEN","DOUBAO"};
+    static const char *labels[]={"CODEX","CLAUDE","AGY","MINI","HERMES FC","pupu","BUDDY","GEMINI","KIMI","QWEN","DOUBAO"};
     return id<seats?labels[id]:"?";
 }
 void deskVoiceStatus(int status){

@@ -37,9 +37,23 @@ bash clients/install-wsl.sh
 | WorkBuddy、Gemini | WorkBuddy 自带的 CodeBuddy CLI、独立的 Gemini CLI | 可见积分或剩余额度标签。命令行使用各自的登录配置，可能和桌面应用的账户不同 |
 | Kimi、QwenWorkCN、DoubaoWork | 打开对应应用并覆盖 Mac 剪贴板，需手动粘贴发送 | QwenWorkCN 优先查询 `qwenwork user balance -o json`。同时支持从应用读取明确的剩余量 |
 | Mini Harness | 本机控制器创建任务，审批保留在控制台 | 在线节点、活跃任务 |
-| Hermes（服务器、WSL） | 对应机器独立的 Hermes CLI，单次请求 | 各自网关的活跃任务。独立 CLI 不计入网关任务 |
+| Hermes（服务器、WSL） | 对应机器的 Hermes CLI，支持按会话编号续聊 | 各自网关的活跃任务。独立 CLI 不计入网关任务 |
 
-Mac 只将额度同步到小板。应用标签读取需要 macOS 辅助功能权限和可访问的账户界面，后台不主动申请权限。未登录、缺少字段、来源过期或只有消耗记录时，显示 `--`。上下文占用和已消耗积分无法推算账户余额。
+**桌面额度同步** 仅在本机运行。安装后在 macOS「隐私与安全性 → 辅助功能」中添加并开启 `~/Library/Application Support/PixelPetStation/Pixel Office Usage.app`。授权这个独立应用即可。桌面桥运行时约每 10 秒检查一次打开的账户界面，不会自动打开应用或点击刷新。保持相应页面展开约 20 秒，给采集和送屏各留一次轮询时间。
+
+| 应用 | 打开位置 | 小板读数 |
+|---|---|---|
+| WorkBuddy、千问办公 | 账号菜单 → 积分余额 | 带采集时间的可用积分。关闭菜单后最多显示 24 小时 |
+| Gemini 桌面版 | 账号和设置 → 设置 → 用量限额，点重新加载 | 当前周期和本周的剩余百分比，独立于 Gemini CLI 和 Antigravity |
+| Kimi | 设置 → 我的订阅 → 用量进度 | 由总使用量计算的剩余百分比，取整显示。不使用聊天的上下文占用 |
+
+Gemini 和 Kimi 的快照最多显示 1 小时，到对应重置时间后失效。切换账号时请重新打开额度页以更新快照。没有可信来源时会出现提示或 `--`。授权检查可读取 `~/Library/Application Support/PixelPetStation/runtime/seat-labels.status`，`ok` 表示应用有访问权限，`permission` 表示系统拒绝。网页和远端设备收不到这些数值。
+
+**继续聊** 仅在收到可继续的会话标识后出现。点击后直接录制下一句，确认后沿用原会话。关闭后再开始录音走新会话。服务器和 WSL 各自只保留最近一次小板请求的会话引用，接收端重启后失效。旧版 WSL 接收端只能接收单次请求，需要再执行一次带 `--voice` 的安装命令。Mini Harness 创建的是独立任务，剪贴板工位由桌面应用管理聊天。
+
+![续聊和颜文字的模拟器示例](screens/follow-up.png)
+
+**颜文字** 由 Mac 将回复中缺少的符号绘制成 16 × 16 的单色点阵，每页最多 48 个不同的补充字形。无法绘制的符号以 Unicode 编号显示。语音确认仍要求转写文字能用小板自带字库完整显示。
 
 **远程语音单独启用**。在已配对的 WSL 终端运行 `bash clients/install-wsl.sh --voice`。安装器复用原凭据，启用用户服务 `pixel-office-voice`。没有用户 systemd 时，按安装器提示单独前台运行接收端。Linux 服务器部署后按需运行 `sudo systemctl enable --now pixel-office-voice`。两端均需相应用户的 Hermes CLI 已配置可用。停用时，WSL 运行 `systemctl --user disable --now pixel-office-voice`，服务器运行 `sudo systemctl disable --now pixel-office-voice`。
 

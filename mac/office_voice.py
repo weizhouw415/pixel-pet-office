@@ -36,17 +36,17 @@ def request(path, data=None, mini=False):
         conn.close()
 
 
-def remote(page,text):
+def remote(page,text,session=None):
     target={4:'fc',5:'wsl'}[page]
     def call(op,**kw):
         return request('/api/voice/mac',dict(target=target,op=op,**kw))
-    ident=call('submit',text=text)['id']
+    ident=call('submit',text=text,session=session)['id']
     deadline=time.monotonic()+620
     while time.monotonic()<deadline:
         time.sleep(2)
         result=call('result',id=ident)
         if 'reply' in result:
-            return result['reply'],None
+            return result['reply'],result.get('session')
     raise RuntimeError('等待超时，请在目标设备检查任务。')
 
 
@@ -61,7 +61,7 @@ def desktop(page,text):
 
 def dispatch(page,text,workspace,session):
     if page in (4,5):
-        return remote(page,text)
+        return remote(page,text,session)
     if page==3:
         task=request('/v1/runs',dict(task=text,approval_mode='manual',route_by_tool=True),mini=True)
         if not task.get('id'):
@@ -81,6 +81,7 @@ def dispatch(page,text,workspace,session):
         if not BUDDY.exists():
             raise RuntimeError('未找到 WorkBuddy 命令行。')
         cmd=['node',str(BUDDY),'-p','--output-format','json']
+        if session:cmd+=['--resume',session]
     else:
         raise ValueError('未知工位')
     result=subprocess.run(cmd,input=text if page==6 else '',text=True,cwd=workspace,
@@ -91,7 +92,7 @@ def dispatch(page,text,workspace,session):
         data=json.loads(result.stdout)
         if data.get('error') or data.get('is_error'):raise ValueError
         answer=data.get('response') or data.get('result')
-        ident=data.get('conversation_id') or data.get('session_id')
+        ident=data.get('conversation_id') or data.get('session_id') or data.get('sessionId') or data.get('conversationId')
         if not isinstance(answer,str) or not answer.strip():raise ValueError
     except (ValueError,AttributeError):
         raise RuntimeError('没有收到有效回复，请在应用中确认任务状态。')

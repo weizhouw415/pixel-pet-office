@@ -84,6 +84,37 @@ def enroll(path):
     print('已绑定一楼 pupu（WSL）。')
 
 
+class VoiceChat:
+    """Allow only the last board conversation on this specific worker."""
+    def __init__(self, exe, directory, home):
+        self.exe, self.directory, self.home = exe, directory, home
+        self.handle = self.session = None
+
+    def run(self, task):
+        import re
+        import secrets
+        import subprocess
+        command=[self.exe,'chat','--cli','-Q']
+        if task.get('session') is not None:
+            if not self.session or task['session'] != self.handle:
+                return dict(reply='上一段会话已过期，请重新开始。')
+            command+=['--resume',self.session]
+        self.handle=self.session=None
+        result=subprocess.run(command+['--query='+task['text']],
+            stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+            env=dict(os.environ,HERMES_HOME=self.home),cwd=self.directory,timeout=570)
+        if result.returncode or not result.stdout.strip():
+            return dict(reply='Hermes 未返回结果，请在目标设备检查。')
+        raw=result.stdout.strip()
+        reply=dict(reply=raw[:2700].decode('utf8','ignore')+('（回复过长，已截断）' if len(raw)>2700 else ''))
+        ids=re.findall(rb'(?m)^session_id:[ \t]*([a-zA-Z0-9][a-zA-Z0-9_-]{5,95})[ \t\r]*$',result.stderr)
+        if ids:
+            self.session=ids[-1].decode('ascii')
+            self.handle=secrets.token_hex(16)
+            reply['session']=self.handle
+        return reply
+
+
 def voice_worker(cfg):
     """Only run the fixed Hermes chat entrypoint. No arbitrary command transport."""
     import shutil
@@ -97,21 +128,16 @@ def voice_worker(cfg):
         sys.exit('未找到 Hermes CLI，无法接收语音。')
     def call(data):
         return post(cfg['origin'], 'voice/'+cfg['device'], cfg['token'], data)
+    chat=VoiceChat(exe,directory,cfg['home'])
     while True:
         try:
-            task = call({'op':'take'})
+            task=call({'op':'take','resume':True})
             if task.get('id'):
-                reply = 'Hermes 未返回结果，请在目标设备检查。'
                 try:
-                    result = subprocess.run([exe,'chat','--cli','-Q','--query='+task['text']],
-                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                        env=dict(os.environ,HERMES_HOME=cfg['home']),cwd=directory,timeout=570)
-                    if result.returncode==0 and result.stdout.strip():
-                        raw=result.stdout.strip()
-                        reply=raw[:2700].decode('utf8','ignore')+('（回复过长，已截断）' if len(raw)>2700 else '')
-                except (OSError, subprocess.TimeoutExpired):
-                    pass
-                call(dict(op='finish',id=task['id'],reply=reply))
+                    response=chat.run(task)
+                except (OSError,ValueError,subprocess.TimeoutExpired):
+                    response=dict(reply='Hermes 未返回结果，请在目标设备检查。')
+                call(dict(op='finish',id=task['id'],**response))
         except (OSError,ValueError,RuntimeError,http.client.HTTPException):
             time.sleep(5)
         time.sleep(3)

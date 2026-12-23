@@ -401,6 +401,25 @@ static lv_obj_t *dialog_panel=nullptr,*dialog_text=nullptr,*dialog_heading=nullp
 static bool dialog_waiting=false;
 static char dialog_buffer[3001];
 static uint32_t dialog_id=0;static uint16_t dialog_len=0,dialog_received=0;static uint8_t dialog_mode=0,dialog_target=0;
+// Supplement the built-in font with bounded, page-local 16x16 glyphs.
+static uint8_t dialogTiles[48][65];
+static uint32_t tilePage=0;
+static lv_font_t tileFont={},replyFont={};
+static bool tileGlyph(const lv_font_t*,lv_font_glyph_dsc_t *out,uint32_t code,uint32_t){
+ if(code<0xe000 || code>=0xe030 || !dialogTiles[code-0xe000][0])return false;
+ *out={};
+ out->adv_w=dialogTiles[code-0xe000][0];
+ out->box_w=16;out->box_h=16;out->ofs_y=-3;out->bpp=2;
+ return true;
+}
+static const uint8_t *tileBitmap(const lv_font_t*,uint32_t code){
+ return code>=0xe000 && code<0xe030?dialogTiles[code-0xe000]+1:nullptr;
+}
+static void setTile(uint32_t id,unsigned slot,const uint8_t *data){
+ if(slot>=48 || !data[0] || data[0]>16)return;
+ if(tilePage!=id){memset(dialogTiles,0,sizeof(dialogTiles));tilePage=id;}
+ memcpy(dialogTiles[slot],data,65);
+}
 static void dialog_on_disconnect(){if(dialog_panel){screen_dialog_open=false;lv_obj_add_flag(dialog_panel,LV_OBJ_FLAG_HIDDEN);}}
 static uint32_t rd32(const uint8_t *p){return (uint32_t)p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24;}
 static void dialog_action(lv_event_t *e){
@@ -413,7 +432,7 @@ static void dialog_action(lv_event_t *e){
  bool ok=mbedtls_gcm_setkey(&ctx,MBEDTLS_CIPHER_ID_AES,VOICE_KEY,256)==0 && mbedtls_gcm_crypt_and_tag(&ctx,MBEDTLS_GCM_ENCRYPT,5,out+1,12,out,1,plain,out+13,16,out+18)==0;mbedtls_gcm_free(&ctx);
  if(!ok||!pet_voice_send(out,sizeof(out)))return;
  if(action>=4){dialog_waiting=true;return;}
- if(redo || action==3)touchCommand.store(10+dialog_target);
+ if(redo || action==3)touchCommand.store(10+dialog_target+((action==3 || (redo && (page&128)))?128:0));
  screen_dialog_open=false;lv_obj_add_flag(dialog_panel,LV_OBJ_FLAG_HIDDEN);refresh();
 }
 static lv_obj_t *dialog_button(int x,int width,const char *text,uint32_t color,int side){
@@ -434,6 +453,9 @@ static void draw_dialog_pet(){
 }
 
 static void dialog_init(){
+ tileFont.line_height=16;tileFont.base_line=3;
+ tileFont.get_glyph_dsc=tileGlyph;tileFont.get_glyph_bitmap=tileBitmap;
+ replyFont=pet_text_font;replyFont.fallback=&tileFont;
  dialog_panel=lv_obj_create(screen);
  lv_obj_remove_style_all(dialog_panel);
  lv_obj_set_size(dialog_panel,640,172);
@@ -503,7 +525,8 @@ static void render_dialog(uint8_t mode,uint8_t target){
  unsigned current=1,total=1;
  const char *body=dialog_buffer;
  int consumed=0;
- bool formatted=mode==2 && sscanf(body,"PAGE %u/%u%n",&current,&total,&consumed)==2
+ bool resume=mode==2 && strncmp(body,"CHAT ",5)==0;
+ bool formatted=mode==2 && sscanf(body,resume?"CHAT %u/%u%n":"PAGE %u/%u%n",&current,&total,&consumed)==2
                 && body[consumed]=='\n';
  if(formatted)body+=consumed+1;
  lv_obj_clean(dialog_text);
@@ -515,7 +538,7 @@ static void render_dialog(uint8_t mode,uint8_t target){
    const bool tagged=line[0] && line[1]=='|';
    char style=tagged?line[0]:'P';
    uint32_t color=style=='H'?accent:style=='C'?0xf3cc81:style=='Q'?gray:0xf1f3e9;
-   lv_obj_t *row=label(dialog_text,0,0,tagged?line+2:line,color,&pet_text_font);
+   lv_obj_t *row=label(dialog_text,0,0,tagged?line+2:line,color,&replyFont);
    lv_obj_set_width(row,lv_pct(100));
    lv_obj_set_style_text_line_space(row,2,0);
    if(style=='C'){
@@ -542,7 +565,7 @@ static void render_dialog(uint8_t mode,uint8_t target){
  lv_label_set_text(dialog_left,mode==1?"取消":"关闭");
  lv_label_set_text(dialog_right,mode==1?(target>=8?"复制并打开":"确认发送"):"继续聊");
  dialog_visibility(lv_obj_get_parent(dialog_left),mode!=4);
- dialog_visibility(lv_obj_get_parent(dialog_right),mode==1||(mode==2 && (target==0||target==1||target==2||target==7)));
+ dialog_visibility(lv_obj_get_parent(dialog_right),mode==1||(resume && formatted));
  dialog_waiting=false;
  lv_obj_clear_flag(dialog_panel,LV_OBJ_FLAG_HIDDEN);
  lv_obj_move_foreground(dialog_panel);
@@ -554,11 +577,19 @@ static void receive_dialog(const uint8_t *v,size_t n){
  if(n<39||n>150)return;uint8_t decoded[122];size_t count=n-29;if(count>sizeof(decoded))return;mbedtls_gcm_context ctx;mbedtls_gcm_init(&ctx);
  int result=mbedtls_gcm_setkey(&ctx,MBEDTLS_CIPHER_ID_AES,VOICE_KEY,256);if(!result)result=mbedtls_gcm_auth_decrypt(&ctx,count,v+1,12,v,1,v+n-16,16,v+13,decoded);mbedtls_gcm_free(&ctx);if(result||count<10)return;
  uint8_t mode=decoded[0],target=decoded[5];uint32_t id=rd32(decoded+1);uint16_t off=(uint16_t)decoded[6]|(uint16_t)decoded[7]<<8,total=(uint16_t)decoded[8]|(uint16_t)decoded[9]<<8;size_t part=count-10;
+ if(mode==5){
+  if(target<11 && part==65 && total==65 && example_lvgl_lock(500)){
+   setTile(id,off,decoded+10);
+   example_lvgl_unlock();
+  }
+  return;
+ }
  if((mode!=1&&mode!=2&&mode!=3&&mode!=4)||target>=11||total>3000||off+part>total)return;
  if(off==0){dialog_id=id;dialog_len=total;dialog_received=0;dialog_mode=mode;dialog_target=target;}
  if(id!=dialog_id||mode!=dialog_mode||target!=dialog_target||total!=dialog_len||off!=dialog_received)return;
  memcpy(dialog_buffer+off,decoded+10,part);dialog_received+=part;if(dialog_received!=dialog_len)return;dialog_buffer[dialog_len]=0;
  if(!example_lvgl_lock(500))return;
+ if(tilePage!=id)memset(dialogTiles,0,sizeof(dialogTiles));
  voice_status=0;deskVoiceStatus(0);
  render_dialog(mode,target);
  example_lvgl_unlock();
@@ -612,8 +643,8 @@ extern "C" bool pet_begin_record(int expected){
  int id=-1;
  if(!screen_dialog_open && !voice_status && lv_obj_has_flag(settings_panel,LV_OBJ_FLAG_HIDDEN))
      id=deskVoiceTarget();
- const bool ok=id>=0 && (expected<0 || id==expected);
- if(ok){page=id;voice_status=1;deskVoiceStatus(1);}
+ const bool ok=id>=0 && (expected<0 || id==(expected&127));
+ if(ok){page=id+(expected>=128?128:0);voice_status=1;deskVoiceStatus(1);}
  example_lvgl_unlock();
  return ok;
 }

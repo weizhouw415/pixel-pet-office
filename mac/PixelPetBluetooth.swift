@@ -97,7 +97,7 @@ final class Helper: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
             return
         }
         if type==0xa1 {
-            guard bytes.count==14,bytes[9]<11 else {return}
+            guard bytes.count==14,(bytes[9] & 127)<11 else {return}
             let count=Int(UInt32(bytes[10]) | UInt32(bytes[11])<<8 | UInt32(bytes[12])<<16 | UInt32(bytes[13])<<24)
             guard count>=1000 && count<=128000 else {return}
             voiceNonce=Data(bytes[1...8]);voicePage=bytes[9];voiceExpected=count;voiceSequence=0;voiceBytes=Data();emit("VOICE_BEGIN");return

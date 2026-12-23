@@ -68,9 +68,9 @@ Hermes 的独立 CLI、定时任务和脱离请求的后台工作不计入工位
 
 ![Codex 工位的剩余额度与语音核对界面](docs/screens/voice.png)
 
-点工位查看额度。Codex 和 Antigravity 可点进度条查看重置时间，Antigravity 再点一次切换模型组。WorkBuddy 和 QwenWorkCN 显示可用积分。只显示能从账户或应用明确读取的数字，缺少数据时显示 **--**。Mini Harness 展示节点和任务，两个 Hermes 分别展示各自网关的任务数。
+点工位查看额度。Codex 和 Antigravity 可点进度条查看重置时间，Antigravity 再点一次切换模型组。WorkBuddy 和 QwenWorkCN 显示可用积分。只显示能从账户或应用明确读取的数字，缺少数据时提示来源或显示 **--**。Mini Harness 展示节点和任务，两个 Hermes 分别展示各自网关的任务数。
 
-**按一下开始，再按一下结束**。实体键和触屏按钮可以交替使用，最长录音 30 秒。Mac 本地转写后，在小板核对收件人和文字，可以重录、取消或确认。Kimi、QwenWorkCN 和 DoubaoWork 使用「复制并打开」，最后在 Mac 粘贴并发送。[查看各工位的接入方式](docs/setup.md#工位语音与额度)
+**按一下开始，再按一下结束**。实体键和触屏按钮可以交替使用，最长录音 30 秒。Mac 本地转写后，在小板核对收件人和文字，可以重录、取消或确认。回复页出现「继续聊」时，点一下就能沿用同一会话追问。Kimi、QwenWorkCN 和 DoubaoWork 使用「复制并打开」，最后在 Mac 粘贴并发送。[查看各工位的接入方式](docs/setup.md#工位语音与额度)
 
 ### 从办公室切到窗边时钟
 
