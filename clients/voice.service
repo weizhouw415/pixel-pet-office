@@ -1,0 +1,13 @@
+[Unit]
+Description=Pixel Office confirmed Hermes voice requests
+After=pixel-office.service
+[Service]
+User=ubuntu
+ExecStart=/usr/bin/python3 -IsB /opt/pixel-office/current/clients/hermes.py --config /etc/pixel-office/fc.json --voice-worker
+Restart=on-failure
+RestartSec=15
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=yes
+[Install]
+WantedBy=multi-user.target

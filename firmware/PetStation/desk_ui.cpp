@@ -40,7 +40,7 @@ constexpr uint8_t icons[][8] = {
 constexpr uint32_t iconColors[] = {mint, mint};
 
 enum class View { Home, Inbox, Detail, Apps, Agent, Clock };
-enum Action { Back, Inbox, Apps, Latest, Assistant0, Assistant1, LaunchDetail, Capture, Preview, Floor, ClockPage, Prev, Next, MacList, BoardList };
+enum Action { Back, Inbox, Apps, Latest, Record, CancelVoice, LaunchDetail, Capture, Preview, Floor, ClockPage, Prev, Next, MacList, BoardList, Meter };
 enum class Launch { None, Waiting, Opened, Offline, Unavailable, Failed, TimedOut };
 
 struct Message {
@@ -104,7 +104,7 @@ void drawBackdrop(lv_event_t *event) {
 lv_obj_t *appBadges[5], *appBadgeLabels[5];
 uint8_t dockBadges[5];
 View view = View::Home;
-bool aiVisible = false, modal = false, hostOnline = false, previewEnabled = false;
+bool modal = false, hostOnline = false, previewEnabled = false;
 uint8_t captureState = 0;
 char clockText[] = "--:--";
 char dateText[40] = "--/--";
@@ -477,45 +477,102 @@ lv_obj_t *centered(lv_obj_t *parent,int x,int y,int w,const char *value,uint32_t
     return o;
 }
 
+struct Usage {
+    unsigned kind;
+    int a,b;
+    uint32_t reset[2],balance,cards,seen;
+};
+Usage usage[seats+1]={};
+bool secondaryGroup=false;
+bool expanded=false;
+int recording=0;
+uint32_t recordStart=0;
+lv_obj_t *voiceTimer=nullptr;
+
+void renderAgent();
+void setUsage(unsigned i,unsigned kind,int a,int b,uint32_t r1,uint32_t r2,uint32_t balance,uint32_t cards){
+    Usage &v=usage[i];
+    bool change=v.kind!=kind || v.a!=a || v.b!=b || v.reset[0]!=r1 || v.reset[1]!=r2 ||
+                v.balance!=balance || v.cards!=cards;
+    v={kind,a,b,{r1,r2},balance,cards,millis()};
+    if(change && seatInfo && (i==selected || (i==11 && selected==2)) && !recording)renderAgent();
+}
+
 void renderAgent() {
     lv_obj_clean(seatInfo);
+    voiceTimer=nullptr;
     const unsigned state=states[selected];
-    char line[100];
-    addFace(seatInfo,51,15,selected,state);
+    char line[112]={};
+    addFace(seatInfo,51,48,selected,state);
     snprintf(line,sizeof(line),"%uF   /   %02u",1+selected/6,1+selected%6);
-    centered(seatInfo,40,111,99,line,ink);
-
-    auto *name=text(seatInfo,217,19,names[selected],pen);
-    lv_obj_set_style_text_font(name,&pet_font,0);
-    auto *tag=block(seatInfo,391,16,89,27);
-    colorBlock(tag,stateColors[state],0,3);
-    lv_obj_center(text(tag,0,0,statusNames[state],pen));
-    text(seatInfo,207,58,"来源",pencil);
-    const char *source=selected==4?"服务器  /  Hermes":selected==5?"Windows  /  WSL  /  Hermes":"Mac";
-    text(seatInfo,261,58,source,accent);
-    const bool voice=selected==0||selected==1;
-    if (voice) {
-        auto *b=button(seatInfo,202,86,277,32,selected==0?Assistant0:Assistant1);
-        lv_obj_center(text(b,0,0,"语音与用量    >",mint));
-    } else {
-        text(seatInfo,207,93,"动态",pencil);
-        const char *hint=nullptr;
-        if(!officeReceived)hint="等待 Mac 同步";
-        else if((selected==4||selected==5)&&!cloud)hint="状态中心未连接";
-        else if(state==8)hint="等待首次配对";
-        else if(state==6)hint="暂无最新数据";
-        else if(state==5)hint=(selected==4||selected==5)?"网关未运行":"暂未连接";
-        else if(state==7)hint="仅检测应用是否打开";
-        else if(selected==3)snprintf(line,sizeof(line),"在线节点 %u    活跃任务 %u",workers,loads[selected]);
-        else if(loads[selected] || selected==4 || selected==5)
-            snprintf(line,sizeof(line),"活跃任务 %u",loads[selected]);
-        else hint=state==2?"等待你确认":state==3?"任务已完成":state==4?"请查看工作记录":state==1?"正在处理任务":"等待新任务";
-        text(seatInfo,261,93,hint?hint:line,pen);
+    centered(seatInfo,40,146,99,line,ink);
+    auto *card=block(seatInfo,182,40,450,126);
+    colorBlock(card,0xfff5d7,0x854a2d,6);
+    const char *src=selected==4?"Linux":selected==5?"Windows / WSL":"Mac";
+    snprintf(line,sizeof(line),"%s    /    %s",selected==5?"Hermes":names[selected],src);
+    text(card,14,9,line,pen);
+    auto *tag=block(card,345,6,90,25);
+    colorBlock(tag,recording?amber:stateColors[state],0,3);
+    lv_obj_center(text(tag,0,0,recording==1?"录音中":recording==2?"传输中":recording==3?"识别中":recording?"未连接":statusNames[state],pen));
+    if(recording){
+        if(recording==1){
+            voiceTimer=text(card,14,47,"00:00 / 00:30",accent);
+            text(card,169,47,"再按一次结束录音",pencil);
+            auto *cancel=button(card,12,80,109,37,CancelVoice);
+            lv_obj_center(text(cancel,0,0,"取消",ink));
+            auto *stop=button(card,301,80,135,37,Record,0xa13f37);
+            lv_obj_center(text(stop,0,0,"结束录音",ink));
+        }else text(card,15,56,recording==4?"语音不可用，请检查蓝牙或重试":"正在处理语音，请稍候",pencil);
+        return;
     }
-    auto *prev=button(seatInfo,512,21,90,42,Prev);
-    auto *next=button(seatInfo,512,71,90,42,Next);
+    auto *prev=button(seatInfo,154,2,126,30,Prev);
+    auto *next=button(seatInfo,291,2,126,30,Next);
     lv_obj_center(text(prev,0,0,"<  上一位"));
     lv_obj_center(text(next,0,0,"下一位  >"));
+    auto &q=usage[selected==2 && secondaryGroup?11:selected];
+    line[0]=0;
+    if(q.kind==1 || q.kind==3 || q.kind==4){
+        for(int i=0;i<2;i++){
+            int n=i?q.b:q.a,x=14+i*212;
+            const char *title=q.kind==3?(i?"Flash":"Pro"):q.kind==4?(i?"本周":"当前周期"):(i?"本周":"5 小时");
+            if(expanded){
+                time_t stamp=q.reset[i];struct tm date;
+                strcpy(line,"暂无重置时间");
+                if(stamp && gmtime_r(&stamp,&date))strftime(line,sizeof(line),"%m/%d %H:%M",&date);
+                text(card,x,45,line,accent);
+            }else{
+                text(card,x,37,title,pencil);
+                if(n<0)strcpy(line,"--");else snprintf(line,sizeof(line),"%d%%",n);
+                text(card,x+128,37,line,pen);
+                colorBlock(block(card,x,63,186,6),0xe2d4af);
+                if(n>0)colorBlock(block(card,x,63,186*n/100,6),n<=20?0xc14836:n<=50?0xeaa03b:accent);
+            }
+        }
+        button(card,6,33,435,44,Meter,0);
+        strcpy(line,expanded?"重置时间  /  点击返回":"剩余额度  /  点击查看重置时间");
+        if(q.kind==3 || q.kind==4)strcpy(line,"账户剩余额度");
+        if(selected==2)snprintf(line,sizeof(line),"%s  /  %s",secondaryGroup?"Claude + GPT":"Gemini",expanded?"重置时间":"剩余额度");
+        if(selected==0 && !expanded){
+            char money[24]="--",cards[18]="--";
+            if(q.balance==UINT32_MAX-1)strcpy(money,"无限");
+            else if(q.balance!=UINT32_MAX)snprintf(money,sizeof(money),"%u.%02u",unsigned(q.balance/100),unsigned(q.balance%100));
+            if(q.cards!=UINT32_MAX)snprintf(cards,sizeof(cards),"%u",unsigned(q.cards));
+            snprintf(line,sizeof(line),"余额 %s   重置卡 %s",money,cards);
+        }
+    }else{
+        if(q.kind==2 && q.balance!=UINT32_MAX)
+            snprintf(line,sizeof(line),"可用积分    %u.%02u",unsigned(q.balance/100),unsigned(q.balance%100));
+        else if(selected==3)snprintf(line,sizeof(line),"在线节点 %u    活跃任务 %u",workers,loads[selected]);
+        else if(selected==4||selected==5){
+            if(!officeReceived||!cloud||state>=5)strcpy(line,"暂无最新数据");
+            else snprintf(line,sizeof(line),"活跃任务   %u",loads[selected]);
+        }else strcpy(line,selected==6||selected==9?"可用积分    --":"剩余额度    --");
+        text(card,15,44,line,accent);
+        strcpy(line,!officeReceived?"等待 Mac 同步":(selected==4||selected==5)?"确认后发送到远程助手":selected>=8?"确认后在 Mac 打开应用":"点击或按实体键录音");
+    }
+    dots(text(card,14,89,line,pencil),276,23);
+    auto *start=button(card,301,80,135,37,Record,0x8ce5c2);
+    lv_obj_center(text(start,0,0,"开始录音",pen));
 }
 
 void receiveOffice(const uint8_t *data, size_t len) {
@@ -536,7 +593,7 @@ void receiveOffice(const uint8_t *data, size_t len) {
     memcpy(states,data+2,seats);
     memcpy(loads,data+13,seats);
     if(changed)roomDirty=true;
-    if(refreshSeat)renderAgent();
+    if(refreshSeat && !recording)renderAgent();
 }
 
 void expireOffice() {
@@ -683,6 +740,7 @@ void renderApps() {
 }
 
 void show(View next) {
+    voiceTimer=nullptr;
     view = next;
     deskTime = deskDate = rail = roomImage = alert = statusDot = seatInfo = feedback = inboxList = nullptr;
     lv_obj_clean(deskBody);
@@ -690,7 +748,7 @@ void show(View next) {
     lv_obj_set_y(deskBody,next==View::Home?0:35);
     lv_obj_set_height(deskBody,next==View::Home?height:height-35);
     // Keep system indicators clear on the right. Inbox tabs own the centre.
-    setVisible(headerTime,next!=View::Home && next!=View::Inbox && next!=View::Clock);
+    setVisible(headerTime,next!=View::Agent && next!=View::Home && next!=View::Inbox && next!=View::Clock);
     const char *heading="";
     mainBackdrop=nullptr;
     switch (next) {
@@ -723,7 +781,9 @@ void show(View next) {
         case View::Detail: renderDetail(); break;
         case View::Apps: renderApps(); break;
         case View::Agent:
-            seatInfo=block(deskBody,0,0,width,height-35);
+            lv_obj_set_y(deskBody,0);
+            lv_obj_set_height(deskBody,height);
+            seatInfo=block(deskBody,0,0,width,height);
             renderAgent();
             break;
         case View::Clock:
@@ -737,7 +797,7 @@ void show(View next) {
 void updateDockBadges(const uint8_t *values) {
     if (memcmp(dockBadges, values, sizeof(dockBadges)) == 0) return;
     memcpy(dockBadges, values, sizeof(dockBadges));
-    if (aiVisible) return;
+
     if (view == View::Apps) refreshAppBadges();
     if (view == View::Home) updateRail();
     if (view == View::Inbox) {
@@ -783,7 +843,12 @@ void openMessage(Message &message) {
 
 void navigate(lv_event_t *event) {
     const int action = reinterpret_cast<intptr_t>(lv_event_get_user_data(event));
-    if (action>=64 && action<64+int(seats)) { selected=action-64; show(View::Agent); return; }
+    if(recording){
+        if(recording==1 && (action==Record || action==CancelVoice))
+            selectAssistant(action==Record ? selected : -1);
+        return;
+    }
+    if (action>=64 && action<64+int(seats)) { secondaryGroup=false;expanded=false;selected=action-64; floorIndex=selected/6; show(View::Agent); return; }
     if (action >= 32 && action < 32 + int(inboxCount)) return openMessage(inbox[action - 32]);
     if (action >= 16 && action < 22) return requestLaunch(action - 16);
     switch (action) {
@@ -794,7 +859,7 @@ void navigate(lv_event_t *event) {
             if (view != View::Home) show(view == View::Detail ? View::Inbox : View::Home);
             break;
         case Prev: case Next:
-            selected=(selected+(action==Next?1:seats-1))%seats;
+            secondaryGroup=false;expanded=false;selected=(selected+(action==Next?1:seats-1))%seats;
             floorIndex=selected/6;
             renderAgent();
             break;
@@ -816,11 +881,11 @@ void navigate(lv_event_t *event) {
         case Latest:
             if (Message *message = findMessage(peekId)) openMessage(*message);
             break;
-        case Assistant0: selectAssistant(0); break;
-        case Assistant1: selectAssistant(1); break;
-        case LaunchDetail:
-            if (const Message *message = findMessage(detailId)) requestLaunch(message->app);
-            break;
+        case Meter:
+            if(selected==2 && expanded && usage[11].kind) secondaryGroup=!secondaryGroup;
+            expanded=!expanded;renderAgent();break;
+        case Record: selectAssistant(selected); break;
+        case CancelVoice: break;
     }
 }
 
@@ -848,7 +913,7 @@ void clearPreviews() {
         }
     }
     assembly = Message{};
-    if (hadText && !aiVisible) {
+    if (hadText) {
         if (view == View::Home) updateRail();
         else if (view == View::Detail || view == View::Inbox) show(view);
     }
@@ -881,11 +946,11 @@ void finishMessage() {
     if (inboxCount < inboxCapacity) ++inboxCount;
     memmove(inbox + 1, inbox, (inboxCount - 1) * sizeof(Message));
     inbox[0] = assembly;
-    if (view==View::Detail && !findMessage(detailId) && !aiVisible) {
+    if (view==View::Detail && !findMessage(detailId)) {
         show(View::Inbox);
         return;
     }
-    if (aiVisible || modal) return;
+    if (modal || recording) return;
     if (view == View::Home) {
         peekId = id;
         peekUntil = millis() + peekDuration;
@@ -976,6 +1041,14 @@ void deskTick(bool modalOpen, bool animate) {
     modal = modalOpen;
     expireOffice();
     const uint32_t now = millis();
+    if(voiceTimer && recording==1){
+        char t[28];snprintf(t,sizeof(t),"00:%02u / 00:30",unsigned((now-recordStart)/1000));
+        lv_label_set_text(voiceTimer,t);
+    }
+    for(unsigned i=1;i<=seats;i++) if(usage[i].kind && now-usage[i].seen>150000){
+        usage[i]={};
+        if(seatInfo && (i==selected || (i==11 && selected==2)) && !recording)renderAgent();
+    }
     if (peekId && int32_t(now - peekUntil) >= 0) {
         peekId = 0;
         updateRail();
@@ -996,11 +1069,11 @@ void deskTick(bool modalOpen, bool animate) {
 }
 
 void deskRefreshPets() {
-    if (!aiVisible && !modal && view==View::Home)paintOffice();
+    if (!modal && view==View::Home)paintOffice();
 }
 
 void deskDrawAvatar(lv_obj_t *parent, int which, int state) {
-    addFace(parent,8,3,which?1:0,state);
+    addFace(parent,8,3,which>=0 && which<int(seats)?which:0,state);
 }
 
 void deskOfficeReport() {
@@ -1009,7 +1082,7 @@ void deskOfficeReport() {
     for(unsigned i=0;i<seats;i++)Serial.printf(",%u",states[i]);
     Serial.println();
     // Diagnostic only. Exclude the clock, system indicators and mail overlays.
-    if (roomImage && !aiVisible && !modal && lv_obj_get_screen(roomImage)==lv_scr_act()) {
+    if (roomImage && !modal && lv_obj_get_screen(roomImage)==lv_scr_act()) {
         unsigned mismatches=0;
         for(unsigned x=0;x<509;++x)for(unsigned y=44;y<height;++y)
             mismatches+=lvgl_panel_last_rgb565(x,y)!=pixels565[y*width+x];
@@ -1020,16 +1093,23 @@ void deskOfficeReport() {
     }
 }
 
-void deskSetAiVisible(bool visible) {
-    aiVisible = visible;
-    setVisible(deskPage, !visible);
-    if (!visible) {
-        peekId = 0;
-        show(View::Home);
-    }
+int deskVoiceTarget(){
+    if(view!=View::Agent && view!=View::Home)return -1;
+    if(view==View::Home){floorIndex=selected/6;show(View::Agent);}
+    return selected;
 }
-
-bool deskAiVisible() { return aiVisible; }
+const char *deskVoiceName(unsigned id){
+    static const char *labels[]={"CODEX","CLAUDE","AGY","MINI","HERMES FC","HERMES WSL","BUDDY","GEMINI","KIMI","QWEN","DOUBAO"};
+    return id<seats?labels[id]:"?";
+}
+void deskVoiceStatus(int status){
+    recording=status;
+    if(status==1)recordStart=millis();
+    if(seatInfo)renderAgent();
+}
+void deskCodexUsage(int a,int b,uint32_t x,uint32_t y,uint32_t credit,uint32_t cards){
+    setUsage(0,1,a,b,x,y,credit,cards);
+}
 
 void deskAddSettings(lv_obj_t *panel) {
     text(panel,353,62,"通知转发",pen);
@@ -1053,6 +1133,12 @@ void deskReceive(const uint8_t *data, size_t len) {
             if (!previewEnabled || captureState != 2) clearPreviews();
             if (captureState != 2) clearDockBadges();
             refreshSettings();
+            break;
+        case 0x18:
+            if(len==21 && data[1]>0 && data[1]<=seats && data[2]<=4 &&
+               (data[3]<=100 || data[3]==255) && (data[4]<=100 || data[4]==255))
+                setUsage(data[1],data[2],data[3]==255?-1:data[3],data[4]==255?-1:data[4],
+                         read32(data+5),read32(data+9),read32(data+13),read32(data+17));
             break;
         case 0x15: receiveOffice(data,len);break;
         case 0x16: {
@@ -1091,7 +1177,7 @@ void deskReceive(const uint8_t *data, size_t len) {
                 inboxCount = 0;
                 peekId = 0;
                 assembly = Message{};
-                if (!aiVisible && view != View::Apps) show(view == View::Detail ? View::Inbox : view);
+                if (view != View::Apps) show(view == View::Detail ? View::Inbox : view);
             }
             break;
     }

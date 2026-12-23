@@ -12,11 +12,30 @@ assert (base/'mac.json').is_file() and (station/'desk_link.py').is_file()
 for name in ('collector.py','desk_link.py'):
     compile((source/name).read_text(),name,'exec')
 backup=base/'backups'
-backup.mkdir(exist_ok=True)
-if (station/'desk_link.py').read_bytes()!=(source/'desk_link.py').read_bytes():
-    shutil.copy2(station/'desk_link.py',backup/time.strftime('desk_link-%Y%m%d-%H%M%S.py'))
-    shutil.copyfile(source/'desk_link.py',station/'desk_link.next')
-    (station/'desk_link.next').replace(station/'desk_link.py')
+backup.mkdir(mode=0o700,exist_ok=True)
+app=station/'ble-helper/PixelPet Bluetooth.app'
+binary=app/'Contents/MacOS/PixelPetBluetooth'
+modules={p:station/('bridge.py' if p.name=='pixel_station_bridge.py' else p.name)
+         for p in source.glob('*.py') if p.name in ('pixel_station_bridge.py','desk_link.py','seat_usage.py',
+             'screen_dialog.py','office_voice.py','voice_pipeline.py')}
+for module in modules:
+    compile(module.read_text(),module.name,'exec')
+import tempfile
+with tempfile.TemporaryDirectory() as tmp:
+    tmp=Path(tmp)
+    for swift in ('PixelPetBluetooth','SeatLabels'):
+        subprocess.run(['swiftc','-O',str(source/(swift+'.swift')),'-o',str(tmp/swift)],check=True)
+    saved=backup/time.strftime('voice-%Y%m%d-%H%M%S')
+    saved.mkdir(mode=0o700)
+    shutil.copytree(app,saved/app.name)
+    for current,dest in modules.items():
+        if dest.exists():shutil.copy2(dest,saved/dest.name)
+    shutil.copy2(tmp/'PixelPetBluetooth',binary)
+    subprocess.run(['codesign','--force','--sign','-',str(app)],check=True)
+    shutil.copy2(tmp/'SeatLabels',station/'SeatLabels')
+    for current,dest in modules.items():
+        shutil.copyfile(current,dest.with_suffix('.next'))
+        dest.with_suffix('.next').replace(dest)
     subprocess.run(['launchctl','kickstart','-k',domain+'/local.pixel-pet-station'],check=True)
 worker=base/'collector.py'
 changed=not worker.exists() or worker.read_bytes()!=(source/'collector.py').read_bytes()

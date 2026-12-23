@@ -7,7 +7,7 @@
 ## 自托管前的准备
 
 1. 准备运行 Python、aiohttp、SQLite、systemd 和 Caddy 的 Linux 主机。先检查 `deploy/` 下的域名、站点匹配表达式、SSH 别名、用户、目录与服务检查。去掉与自己环境无关的 Flag Command 服务检查。当前安装脚本假设网关属于 ubuntu 用户，且部署用户有相应 sudo 权限。
-2. 将 `clients/hermes.py`、`clients/wsl.in`、`mac/collector.py`、`tools/credentials.py` 和测试中的示例域名替换成自己的 HTTPS 地址。用 `python3 tools/build-installer.py` 重新生成安装器。不要把设备配对到陌生的中心。
+2. 将 `clients/hermes.py`、`clients/wsl.in`、`mac/collector.py`、`mac/office_voice.py`、`tools/credentials.py` 和测试中的示例域名替换成自己的 HTTPS 地址。用 `python3 tools/build-installer.py` 重新生成安装器。不要把设备配对到陌生的中心。
 3. 在 Mac 上生成独立凭据，再按下文「运行与维护」部署中心、配置站点。网页密码和一次性配对码保存在本机 PixelOffice 应用支持目录的 `接入信息.txt`，用途不同。服务重启后需重新登录。
 4. 确认服务器网关空闲后，用网关所属用户执行 `systemctl --user restart hermes-gateway` 加载插件。Mac 桌面桥与实体屏幕另需下文列出的原项目依赖。
 
@@ -26,6 +26,25 @@ bash clients/install-wsl.sh
 - 单次确认可运行 `python3 ~/.local/share/pixel-office/hermes.py --once`。WSL 本身关闭、Windows 睡眠或断网后，网页会显示心跳中断。未运行 Linux 环境时没有采集进程。
 - 配对码已用且配置丢失时，需要在服务器端撤销旧设备、重新生成配对码。网页密码和 Mac 凭据不具备此权限。
 
+## 工位语音与额度
+
+在 Mac 安装已有 PixelPetStation 的配对文件、蓝牙助手、本地转写模型和依赖后，运行 `/usr/bin/python3 mac/install.py` 更新桌面桥。构建助手需 Swift 编译器。语音需要蓝牙和 Mac 桌面桥，USB 供电或状态同步不能替代语音通道。点进工位单击录音，再单击结束。录音期间工位锁定。转写核对前不会发起任务。
+
+| 工位 | 确认后的操作 | 额度或活动来源 |
+|---|---|---|
+| Codex、Claude Code | 本机命令行 | Codex 账户限额、余额和重置卡。Claude 尝试读取应用的明确剩余标签 |
+| Antigravity | agy 命令行 | `agy usage --json`，Gemini 组和 Claude/GPT 组分开显示 |
+| WorkBuddy、Gemini | WorkBuddy 自带的 CodeBuddy CLI、独立的 Gemini CLI | 可见积分或剩余额度标签。命令行使用各自的登录配置，可能和桌面应用的账户不同 |
+| Kimi、QwenWorkCN、DoubaoWork | 打开对应应用并覆盖 Mac 剪贴板，需手动粘贴发送 | QwenWorkCN 优先查询 `qwenwork user balance -o json`。同时支持从应用读取明确的剩余量 |
+| Mini Harness | 本机控制器创建任务，审批保留在控制台 | 在线节点、活跃任务 |
+| Hermes（服务器、WSL） | 对应机器独立的 Hermes CLI，单次请求 | 各自网关的活跃任务。独立 CLI 不计入网关任务 |
+
+Mac 只将额度同步到小板。应用标签读取需要 macOS 辅助功能权限和可访问的账户界面，后台不主动申请权限。未登录、缺少字段、来源过期或只有消耗记录时，显示 `--`。上下文占用和已消耗积分无法推算账户余额。
+
+**远程语音单独启用**。在已配对的 WSL 终端运行 `bash clients/install-wsl.sh --voice`。安装器复用原凭据，启用用户服务 `pixel-office-voice`。没有用户 systemd 时，按安装器提示单独前台运行接收端。Linux 服务器部署后按需运行 `sudo systemctl enable --now pixel-office-voice`。两端均需相应用户的 Hermes CLI 已配置可用。停用时，WSL 运行 `systemctl --user disable --now pixel-office-voice`，服务器运行 `sudo systemctl disable --now pixel-office-voice`。
+
+确认发送后，Mac 使用设备凭据把文字交给指定接收端。接收端以当前用户的 Hermes 权限运行，请妥善保管设备凭据。每个目标同时只接收一条任务。中心在内存中保留待领取文字最多约 20 秒，领取后移除文字，回复被读取或约 45 秒后清理。中心重启会丢失待处理任务，超时不自动重发。目标助手仍按自身设置处理和保存会话。
+
 ## 状态来源
 
 | 数据源 | 判定方式 |
@@ -41,7 +60,7 @@ WSL 与服务器网关每秒检查一次，变化立即上报，稳定时每 10 
 
 ## 运行与维护
 
-- 核心在 `hub/office.py`，依赖 Python 和 aiohttp。SQLite 位于服务器 `/var/lib/pixel-office/status.sqlite3`，状态表只保存固定工位、状态编号、数量和时间。事件窗口 24 小时，数据库最多保留 512 条变化。各设备写入范围固定，WSL 无读取权限。
+- 核心在 `hub/office.py`，依赖 Python 和 aiohttp。SQLite 位于服务器 `/var/lib/pixel-office/status.sqlite3`，状态表只保存固定工位、状态编号、数量和时间。事件窗口 24 小时，数据库最多保留 512 条变化。各设备写入范围固定，WSL 无权读取其他工位的状态和任务。
 - 独立服务 `pixel-office.service` 以专用用户运行，绑定 `127.0.0.1:8769`。Caddy 负责 HTTPS。服务端采集器为 `pixel-office-hermes.service`。当前版本在 `/opt/pixel-office/current`，旧版本保留于 `/opt/pixel-office/releases`。检查服务用 `systemctl is-active pixel-office pixel-office-hermes`。
 - Mac 上 `local.pixel-office` 登录自启。采集器只发送固定状态和数量，不上传对话、路径、任务标题、通知、语音或用量。独立网络线程向中心上报并获取远端状态。小板继续使用已配对的 PixelPetStation 桌面桥，新增消息类型 0x15。中心不可用时本地工位和消息仍可工作。
 - 首次在空环境创建私有文件用 `python3 tools/credentials.py`。脚本拒绝覆盖已有凭据。Mac 更新运行 `/usr/bin/python3 mac/install.py`，依赖已安装的 PixelPetStation 及其 LaunchAgent。桌面桥模块变更前会备份。

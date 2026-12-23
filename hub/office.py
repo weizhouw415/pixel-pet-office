@@ -1,5 +1,6 @@
 """Single-process status relay. All agent identity and freshness decisions live here."""
 from hashlib import sha256
+import asyncio
 import json
 import os
 import secrets
@@ -34,6 +35,7 @@ class Center:
         CREATE TABLE IF NOT EXISTS events(id TEXT,state INTEGER,at INTEGER);
         CREATE TABLE IF NOT EXISTS enrolled(device TEXT PRIMARY KEY, token TEXT);
         """)
+        self.jobs, self.listeners = {}, {}
         self.sessions = {}
         self.failures = defaultdict(deque)
 
@@ -85,6 +87,61 @@ class Center:
             times.append(time.monotonic())
             raise web.HTTPUnauthorized()
 
+    async def voice(self, r):
+        """One in-memory job per destination. Delivery claims a job exactly once."""
+        actor = r.match_info['actor']
+        secret = self.cfg.get(actor)
+        if actor == 'wsl':
+            row = self.db.execute("select token from enrolled where device='wsl'").fetchone()
+            secret = row[0] if row else None
+        self.check(r, secret, r.headers.get('Authorization'))
+        data = await body(r)
+        if type(data) is not dict:
+            raise web.HTTPBadRequest()
+        target = data.get('target') if actor == 'mac' else actor
+        if target not in ('fc', 'wsl'):
+            raise web.HTTPBadRequest()
+        now = time.monotonic()
+        job = self.jobs.get(target)
+        if job and now >= job['expires']:
+            del self.jobs[target]
+            job = None
+        op = data.get('op')
+        if actor == 'mac' and op == 'ready':
+            return web.json_response(dict(online=now-self.listeners.get(target,-100) <= 12,
+                                          busy=bool(job)))
+        if actor == 'mac' and op == 'submit':
+            text = data.get('text')
+            if not isinstance(text,str) or not text.strip() or "\0" in text or not valid_size(text,2500):
+                raise web.HTTPBadRequest()
+            if job:
+                raise web.HTTPConflict()
+            if now-self.listeners.get(target,-100) > 12:
+                raise web.HTTPServiceUnavailable()
+            job = dict(id=secrets.token_hex(16),state='new',text=text,expires=now+20)
+            self.jobs[target] = job
+            return web.json_response({'id':job['id']})
+        if actor != 'mac' and op == 'take':
+            self.listeners[target] = now
+            if not job or job['state'] != 'new':
+                return web.json_response({})
+            job.update(state='running',expires=now+620)
+            return web.json_response(dict(id=job['id'],text=job.pop('text')))
+        if not job or data.get('id') != job['id']:
+            raise web.HTTPNotFound()
+        if actor != 'mac' and op == 'finish' and job['state']=='running':
+            reply = data.get('reply')
+            if not isinstance(reply,str) or not valid_size(reply,3000):
+                raise web.HTTPBadRequest()
+            job.update(state='done',reply=reply,expires=now+45)
+            return web.json_response({'ok':True})
+        if actor == 'mac' and op == 'result':
+            if job['state']=='done':
+                del self.jobs[target]
+                return web.json_response({'reply':job['reply']})
+            return web.json_response({'state':job['state']})
+        raise web.HTTPBadRequest()
+
     async def report(self, r):
         device = r.match_info['device']
         if device == "wsl":
@@ -131,6 +188,13 @@ class Center:
         return web.json_response(self.snapshot())
 
 
+def valid_size(text, limit):
+    try:
+        return len(text.encode()) <= limit
+    except UnicodeError:
+        return False
+
+
 async def body(r):
     if r.content_type != 'application/json' or r.headers.get('Content-Encoding'):
         raise web.HTTPUnsupportedMediaType()
@@ -143,6 +207,22 @@ async def body(r):
 def build(cfg, db):
     api = Center(cfg, db)
     app = web.Application(client_max_size=4096, handler_args={"auto_decompress": False})
+    async def cleanup_jobs(_):
+        async def prune():
+            while True:
+                await asyncio.sleep(5)
+                for key, job in list(api.jobs.items()):
+                    if job['expires'] <= time.monotonic():
+                        del api.jobs[key]
+        task = asyncio.create_task(prune())
+        try:
+            yield
+        finally:
+            task.cancel()
+            await asyncio.gather(task,return_exceptions=True)
+
+    app.cleanup_ctx.append(cleanup_jobs)
+    app.router.add_post('/api/voice/{actor:mac|fc|wsl}', api.voice)
     app.router.add_post('/api/login', api.login)
     app.router.add_post('/api/logout', api.logout)
     app.router.add_post('/api/enroll', api.enroll)

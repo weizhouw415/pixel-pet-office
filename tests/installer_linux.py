@@ -75,7 +75,13 @@ async def test():
                     status=gateway/'hooks/pixel-office/tasks.json'
                     status.parent.mkdir(parents=True,exist_ok=True)
                     status.write_text(json.dumps(dict(pid=sleeper.pid,ticks=ticks,at=time.monotonic(),tasks=n)))
-                    await asyncio.to_thread(install,'cat "$HOME/installer" | bash',env,n==2)
+                    flags='' if n==2 else ' -s -- --voice'
+                    await asyncio.to_thread(install,'cat "$HOME/installer" | bash'+flags,env,n==2)
+                    voice=home/'.config/systemd/user/pixel-office-voice.service'
+                    assert voice.exists()==(n==0)
+                    if n==0:
+                        assert '--voice-worker' in voice.read_text()
+                        assert 'restart pixel-office-voice' in (home/'actions').read_text()
                     assert (status.parent/'handler.py').read_bytes()==Path('clients/task_hook.py').read_bytes()
                     f=home/'.config/pixel-office/hermes.json'
                     assert f.stat().st_mode&0o077==0

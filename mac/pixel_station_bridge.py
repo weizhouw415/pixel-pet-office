@@ -91,7 +91,7 @@ class Bluetooth:
             if event=='READY':self.ready=True;self.ack_seen=False;self.last_ack_saved=0;print('蓝牙已连接',flush=True)
             elif event.startswith('VOICE_DATA '):
                 parts=event.split(' ',2)
-                if len(parts)==3 and parts[1] in ('0','1'):accept_voice(int(parts[1]),parts[2])
+                if len(parts)==3 and parts[1] in {str(i) for i in range(11)}:accept_voice(int(parts[1]),parts[2])
             elif event.startswith('UI_EVENT '):screen_dialog.accept_event(event.split(' ',1)[1])
             elif event.startswith('DESK_EVENT '):
                 try:plain=base64.b64decode(event[11:],validate=True)

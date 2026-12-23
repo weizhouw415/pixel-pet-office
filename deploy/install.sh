@@ -42,6 +42,7 @@ chmod 640 "$conf/hub.json"
 prev=$(readlink "$base/current" || true)
 ln -sfn "$rel" "$base/current"
 install -m 644 deploy/pixel-office*.service /etc/systemd/system/
+install -m 644 clients/voice.service /etc/systemd/system/pixel-office-voice.service
 systemctl daemon-reload
 systemctl enable pixel-office pixel-office-hermes
 sudo -u ubuntu bash "$rel/clients/install-hook.sh" /home/ubuntu/.hermes
@@ -53,6 +54,7 @@ if ! curl -fsS --retry 6 --retry-connrefused --retry-delay 1 'http://127.0.0.1:8
   fi
   exit 1
 fi
+systemctl try-restart pixel-office-voice
 echo
 systemctl is-active pixel-office pixel-office-hermes flag-command-api flag-command-web
 echo "$rel"

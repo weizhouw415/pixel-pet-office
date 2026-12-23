@@ -7,6 +7,7 @@ from pathlib import Path
 import struct
 
 import screen_dialog
+from seat_usage import SeatUsage
 
 TO_BOARD = 0xB5
 FROM_BOARD = 0xB4
@@ -32,6 +33,8 @@ class DeskLink:
         self.state = 3
         self.preview = False
         self.notice_id = secrets.randbelow(1 << 31)
+        self.usage = SeatUsage()
+        self.next_usage = 0
         self.next_sync = 0
         self.badges = bytes(5)
 
@@ -68,10 +71,14 @@ class DeskLink:
                 packets.append(bytes([0x17, len(records)//6]))
         except (OSError, ValueError, TypeError, OverflowError):
             pass
+        if time.monotonic()>=self.next_usage:
+            self.next_usage=time.monotonic()+10
+            packets.extend(self.usage.packets(self.local_epoch))
         self._send(packets)
 
     def sync(self, transport, now):
         if transport != self.transport:
+            self.next_usage = 0
             self.transport = transport
             self.next_sync = 0
             if transport is not None:

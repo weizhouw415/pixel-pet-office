@@ -28,6 +28,7 @@ unsigned getCpuFrequencyMhz(){return 80;}
 void setUpduty(int){}
 constexpr int LCD_PWM_MODE_255=255;
 int analogReadMilliVolts(int){return 1382;}
+#include "press_toggle.h"
 #include "desk_ui.cpp"
 namespace board {
 #include "screen.inc"
@@ -58,6 +59,14 @@ void tap(int x,int y){
     lv_event_send(o,LV_EVENT_CLICKED,nullptr);
 }
 int main(){
+    PressToggle stop;
+    assert(!stop.update(true,5) && !stop.update(true,800)); // holding start
+    assert(!stop.update(false,900) && !stop.update(false,950)); // release
+    assert(!stop.update(true,980) && !stop.update(false,999)); // bounce
+    assert(!stop.update(true,1070) && stop.update(true,1120)); // second tap
+    PressToggle touchStart;
+    assert(!touchStart.update(false,0) && !touchStart.update(false,50));
+    assert(!touchStart.update(true,500) && touchStart.update(true,555));
     setbuf(stdout,nullptr);
     lv_init();
     lv_disp_draw_buf_init(&displayBuffer,fb,nullptr,640*172);
@@ -92,12 +101,34 @@ int main(){
     deskSetClock(when);redrawFlip(standbyTime,flipFrames);
     tap(28,17);assert(view==View::Home);
     tap(41,16);assert(floorIndex==1);snapshot("floor2");
+    const uint8_t points[]={0x18,6,2,255,255,0,0,0,0,0,0,0,0,0,244,1,0,255,255,255,255};
+    deskReceive(points,sizeof(points));
     tap(63,72);assert(selected==6);snapshot("kimi");
-    tap(550,80);assert(selected==5 && floorIndex==0);snapshot("pupu");
-    tap(550,80);tap(550,80);tap(550,80);tap(550,80);
+    tap(205,15);assert(selected==5 && floorIndex==0);snapshot("pupu");
+    tap(205,15);tap(205,15);tap(205,15);tap(205,15);
     assert(selected==1 && floorIndex==0);snapshot("claude");
-    tap(324,136);assert(deskAiVisible());snapshot("voice");
-    tap(25,19);assert(!deskAiVisible());
+    tap(205,15); assert(selected==0);snapshot("voice");
+    tap(550,139);assert(board::pet_take_voice_command()==10);
+    board::voice_status=1;deskVoiceStatus(1);tap(346,15);assert(selected==0);snapshot("record");
+    tap(550,139);assert(board::pet_take_voice_command()==2);
+    tap(236,139);assert(board::pet_take_voice_command()==3);board::voice_status=0;deskVoiceStatus(0);
+    tap(320,90);assert(expanded);tap(320,90);assert(!expanded);
+    for(unsigned i=0;i<11;i++){
+        assert(deskVoiceTarget()==int(i));
+        if(i==2){
+            uint8_t quota[]={0x18,2,1,60,33,0,0,0,0,0,0,0,0,255,255,255,255,255,255,255,255};
+            deskReceive(quota,sizeof(quota));
+            quota[1]=11;quota[3]=27;deskReceive(quota,sizeof(quota));
+            tap(320,90);assert(expanded && !secondaryGroup);
+            tap(320,90);assert(!expanded && secondaryGroup && usage[11].a==27);
+        }
+        tap(550,139);assert(board::pet_take_voice_command()==10+int(i));
+        tap(345,15);
+    }
+    tap(25,19);assert(view==View::Home);
+    const uint8_t activity[]={0x16,0,0,1,42,0,0,0,5,0,39,0,0,0};
+    const uint8_t commit[]={0x17,2};
+    deskReceive(activity,sizeof(activity));deskReceive(commit,sizeof(commit));
     tap(577,128);assert(view==View::Inbox&&!boardList);snapshot("mac");
     tap(381,16);assert(boardList);snapshot("empty");
     Message item;
@@ -126,7 +157,11 @@ int main(){
     tap(115,125);assert(board::screen_timeout==10);
     tap(21,16);assert(lv_obj_has_flag(board::settings_panel,LV_OBJ_FLAG_HIDDEN));
     strcpy(board::dialog_buffer,"帮我整理这周的项目进度。");
-    board::render_dialog(1,0);snapshot("reply");board::dialog_on_disconnect();
+    board::dialog_target=0;board::render_dialog(1,0);snapshot("confirm");board::dialog_on_disconnect();
+    board::dialog_target=8;board::render_dialog(1,8);
+    assert(!strcmp(lv_label_get_text(board::dialog_right),"复制并打开"));
+    board::dialog_on_disconnect();
+    board::dialog_target=5;board::render_dialog(1,5);snapshot("reply");board::dialog_on_disconnect();
     for(int i=0;i<12;i++){inbox[i]=item;inbox[i].id=i+101;}
     inboxCount=12;boardList=true;
     for(int i=0;i<35;i++){

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Observe a local Hermes gateway. No commands, chat content or log uploads."""
+"""Observe a local gateway. Confirmed speech runs in an optional worker."""
 import argparse
 import fcntl
 import getpass
@@ -56,12 +56,12 @@ def post(origin, route, token, data):
     conn = (http.client.HTTPSConnection if url.scheme == 'https' else http.client.HTTPConnection)(
         url.hostname, url.port, timeout=6)
     try:
-        conn.request('POST', '/api/' + route, json.dumps(data),
+        conn.request('POST', '/api/' + route, json.dumps(data,ensure_ascii=False).encode(),
                      {'Authorization': 'Bearer ' + token, 'Content-Type':'application/json', 'X-Office-Source':'turns-v1'})
         res = conn.getresponse()
         if res.status != 200:
             raise RuntimeError('HTTP ' + str(res.status))
-        return json.loads(res.read(2048))
+        return json.loads(res.read(16384))
     finally:
         conn.close()
 
@@ -82,6 +82,39 @@ def enroll(path):
     with path.open('x') as f:
         json.dump(cfg, f)
     print('已绑定一楼 pupu（WSL）。')
+
+
+def voice_worker(cfg):
+    """Only run the fixed Hermes chat entrypoint. No arbitrary command transport."""
+    import shutil
+    import subprocess
+    directory = Path.home()/'.local/share/pixel-office/voice'
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    paths = [Path.home()/'.local/bin/hermes',Path(cfg['home'])/'hermes-agent/venv/bin/hermes',
+             Path(cfg['home'])/'hermes-agent/.venv/bin/hermes']
+    exe = shutil.which('hermes') or next((str(p) for p in paths if os.access(p,os.X_OK)),None)
+    if not exe:
+        sys.exit('未找到 Hermes CLI，无法接收语音。')
+    def call(data):
+        return post(cfg['origin'], 'voice/'+cfg['device'], cfg['token'], data)
+    while True:
+        try:
+            task = call({'op':'take'})
+            if task.get('id'):
+                reply = 'Hermes 未返回结果，请在目标设备检查。'
+                try:
+                    result = subprocess.run([exe,'chat','--cli','-Q','--query='+task['text']],
+                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                        env=dict(os.environ,HERMES_HOME=cfg['home']),cwd=directory,timeout=570)
+                    if result.returncode==0 and result.stdout.strip():
+                        raw=result.stdout.strip()
+                        reply=raw[:2700].decode('utf8','ignore')+('（回复过长，已截断）' if len(raw)>2700 else '')
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+                call(dict(op='finish',id=task['id'],reply=reply))
+        except (OSError,ValueError,RuntimeError,http.client.HTTPException):
+            time.sleep(5)
+        time.sleep(3)
 
 
 def run(path, once=False):
@@ -123,7 +156,10 @@ if __name__ == '__main__':
     parser.add_argument('--config', type=Path, default=CONFIG)
     parser.add_argument('--enroll', action='store_true')
     parser.add_argument('--once', action='store_true')
+    parser.add_argument('--voice-worker', action='store_true')
     args = parser.parse_args()
+    if args.voice_worker:
+        sys.exit(voice_worker(json.loads(args.config.read_text())))
     if args.enroll:
         enroll(args.config)
     sys.exit(run(args.config, args.once))

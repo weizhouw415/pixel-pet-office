@@ -59,12 +59,10 @@ static uint32_t displayed_minute=UINT32_MAX;
 static bool clock_from_ble=false;
 static lv_obj_t *clock_label;
 static int battery_mv=0, battery_pct=-1;
-static volatile int voice_status=0;
-static lv_obj_t *screen, *ai_panel, *pets[2], *titles_obj[2], *subtitles_obj[2], *badges_obj[2], *markers[2], *usage, *quota_number[2], *quota_fill[2], *quota_time[2], *credit_number, *cards_number, *connection_icon, *battery_label, *battery_fill;
+static volatile bool screen_dialog_open=false;static volatile int voice_status=0;
+static uint32_t voiceSentAt=0;
+static lv_obj_t *screen, *connection_icon, *battery_label, *battery_fill;
 static const uint32_t bg=0x183535, mint=0x8ce5c2, orange=0xffb06a, amber=0xffd37a, red=0xff8879, gray=0xb6cdc0;
-static const char *titles[]={"空闲中","工作中","等待操作","已完成","出错中","连接断开","状态未知"};
-static const char *subtitles[]={"等待任务","正在处理","需要你确认","任务已完成","需要关注","等待重连","等待数据"};
-static uint32_t state_color(int s) { return s==2?amber:s==4?red:(s==5||s==6)?gray:mint; }
 static void rect(lv_obj_t *parent,int x,int y,int w,int h,uint32_t c,int radius=0) {
   lv_obj_t *o=lv_obj_create(parent);lv_obj_remove_style_all(o);lv_obj_set_pos(o,x,y);lv_obj_set_size(o,w,h);lv_obj_set_style_bg_color(o,lv_color_hex(c),0);lv_obj_set_style_bg_opa(o,LV_OPA_COVER,0);lv_obj_set_style_radius(o,radius,0);lv_obj_clear_flag(o,LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE);
 }
@@ -75,49 +73,14 @@ static void paint_pet(lv_obj_t *pet,int which,int s) {
   lv_obj_clean(pet);
   deskDrawAvatar(pet,which,s);
 }
-static void draw_pet(int which) { paint_pet(pets[which],which,states[which]); }
 static void draw_dialog_pet();
 static void refresh() {
-  if (screen_standby) return;
-  for(int i=0;i<2;i++){
-    int st=states[i];lv_label_set_text(titles_obj[i],titles[st]);lv_label_set_text(subtitles_obj[i],subtitles[st]);
-    lv_label_set_text(badges_obj[i],i==page?"当前助手":voice_status?"":"轻点切换");
-    lv_obj_set_style_text_color(badges_obj[i],lv_color_hex(i==page?(i?orange:mint):gray),0);
-    lv_obj_set_style_text_color(titles_obj[i],lv_color_hex(state_color(st)),0);
-    if(i==page)lv_obj_clear_flag(markers[i],LV_OBJ_FLAG_HIDDEN);else lv_obj_add_flag(markers[i],LV_OBJ_FLAG_HIDDEN);
-  }
+  if(screen_standby)return;
   lv_obj_set_style_img_recolor(connection_icon,lv_color_hex(last_rx?mint:gray),0);
-  const int values[2]={primary,weekly};
-  for(int i=0;i<2;i++){
-    int v=values[i];char textbuf[8];
-    if(v<0)snprintf(textbuf,sizeof(textbuf),"--");else snprintf(textbuf,sizeof(textbuf),"%d%%",min(100,v));
-    lv_label_set_text(quota_number[i],textbuf);
-    char resetbuf[28];
-    if(quota_reset[i]) { time_t value=(time_t)quota_reset[i]; struct tm t; gmtime_r(&value,&t); snprintf(resetbuf,sizeof(resetbuf),"%02d/%02d %02d:%02d",t.tm_mon+1,t.tm_mday,t.tm_hour,t.tm_min); }
-    else snprintf(resetbuf,sizeof(resetbuf),"--/-- --:--");
-    lv_label_set_text(quota_time[i],resetbuf);
-    if(v<=0)lv_obj_add_flag(quota_fill[i],LV_OBJ_FLAG_HIDDEN);
-    else {lv_obj_set_width(quota_fill[i],max(1,min(100,v)*72/100));lv_obj_clear_flag(quota_fill[i],LV_OBJ_FLAG_HIDDEN);}
-  }
-  char credits[24];
-  if(credit_balance==0xffffffff)snprintf(credits,sizeof(credits),"--");
-  else if(credit_balance==0xfffffffe)snprintf(credits,sizeof(credits),"无限");
-  else snprintf(credits,sizeof(credits),"%lu.%02lu",(unsigned long)(credit_balance/100),(unsigned long)(credit_balance%100));
-  lv_label_set_text(credit_number,credits);
-  char cards[24];
-  if(reset_cards==0xffffffff)snprintf(cards,sizeof(cards),"--");
-  else snprintf(cards,sizeof(cards),"%lu 张",(unsigned long)reset_cards);
-  lv_label_set_text(cards_number,cards);
-  if(voice_status){
-    const char *vt[]={"","录音中","传输录音","等待确认","语音不可用"};
-    const char *vs[]={"","再按一次结束","请稍候","请在小板确认","检查蓝牙连接"};
-    lv_label_set_text(titles_obj[page],vt[voice_status]);lv_label_set_text(subtitles_obj[page],vs[voice_status]);
-  }
-  if(deskAiVisible()){draw_pet(1);draw_pet(0);}
-  else deskRefreshPets();
+  deskCodexUsage(last_rx?primary:-1,last_rx?weekly:-1,last_rx?quota_reset[0]:0,last_rx?quota_reset[1]:0,
+                 last_rx?credit_balance:UINT32_MAX,last_rx?reset_cards:UINT32_MAX);
+  deskRefreshPets();
 }
-static volatile bool screen_dialog_open=false;
-static void select_cb(lv_event_t *event){if(voice_status||screen_dialog_open)return;page=(int)(intptr_t)lv_event_get_user_data(event);refresh();}
 static void dialog_on_disconnect();
 static void refresh_clock() {
   if (clock_epoch == 0) return;
@@ -157,6 +120,7 @@ static void enter_standby() {
 
 static void tick(lv_timer_t *) {
  const uint32_t now = millis();
+ if(voice_status==3 && now-voiceSentAt>30000){voice_status=0;deskVoiceStatus(0);}
  if (auto_standby && !screen_standby && voice_status != 1 && voice_status != 2 &&
      now - screen_last_activity >= screen_timeout * 60000UL) {
    enter_standby();
@@ -166,7 +130,7 @@ static void tick(lv_timer_t *) {
  if (!screen_standby) frame=!frame;
  if(last_rx&&millis()-last_rx>15000){states[0]=states[1]=5;last_rx=0;dialog_on_disconnect();refresh();}
  else if(!screen_standby && screen_dialog_open){draw_dialog_pet();}
- else if(!screen_standby && deskAiVisible()){draw_pet(1);draw_pet(0);}
+
  deskTick(screen_dialog_open || voice_status, !screen_standby);
 }
 static lv_obj_t *settings_panel=nullptr,*settings_value=nullptr;
@@ -194,6 +158,7 @@ static void settings_adjust(lv_event_t *e){
  char text[16];snprintf(text,sizeof(text),"%u 分钟",screen_timeout);lv_label_set_text(settings_value,text);
 }
 static void settings_toggle(lv_event_t *e){
+ if(voice_status || screen_dialog_open)return;
  if(lv_obj_has_flag(settings_panel,LV_OBJ_FLAG_HIDDEN))lv_obj_clear_flag(settings_panel,LV_OBJ_FLAG_HIDDEN);
  else lv_obj_add_flag(settings_panel,LV_OBJ_FLAG_HIDDEN);
 }
@@ -380,62 +345,18 @@ static void settings_init(){
   refresh_standby_setting();
   deskAddSettings(settings_panel);
 }
-static void show_ai(bool visible){
- deskSetAiVisible(visible);
- if(visible)lv_obj_clear_flag(ai_panel,LV_OBJ_FLAG_HIDDEN);
- else lv_obj_add_flag(ai_panel,LV_OBJ_FLAG_HIDDEN);
- lv_obj_add_flag(settings_panel,LV_OBJ_FLAG_HIDDEN);
- refresh();
+// Touch requests are consumed only by the audio task. Never capture audio on the UI thread.
+static std::atomic<int> touchCommand{0};
+extern "C" int pet_take_voice_command(){return touchCommand.exchange(0);}
+static void select_desk_pet(int target){
+ if(screen_dialog_open)return;
+ if(voice_status==1)touchCommand.store(target<0?3:2);
+ else if(!voice_status && target>=0)touchCommand.store(10+target);
 }
-static void select_desk_pet(int target){if(!voice_status && !screen_dialog_open){page=target;show_ai(true);}}
-static void desk_back_cb(lv_event_t *){if(!voice_status && !screen_dialog_open)show_ai(false);}
 static void ui_init(){
  screen=lv_scr_act();lv_obj_set_style_bg_color(screen,lv_color_hex(bg),0);lv_obj_clear_flag(screen,LV_OBJ_FLAG_SCROLLABLE);
- ai_panel=lv_obj_create(screen);lv_obj_remove_style_all(ai_panel);lv_obj_set_size(ai_panel,640,172);
- lv_obj_clear_flag(ai_panel,LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE);
- lv_obj_add_flag(ai_panel,LV_OBJ_FLAG_HIDDEN);
- deskBackdrop(ai_panel,DeskScene::Voice);
- clock_label=label(ai_panel,263,9,"--/-- --:--",mint,&lv_font_montserrat_14);
- lv_obj_set_width(clock_label,114);
- lv_obj_set_style_text_align(clock_label,LV_TEXT_ALIGN_CENTER,0);
- for(int i=0;i<2;i++){
-   const int x=i?7:232, tx=x+121;
-   pets[i]=status_container(ai_panel,96,96);
-   lv_obj_set_pos(pets[i],x+9,58);
-   label(ai_panel,tx,53,i?"CLAUDE":"CODEX",i?orange:mint,&lv_font_montserrat_14);
-   markers[i]=status_container(ai_panel,10,10);
-   lv_obj_set_pos(markers[i],x+191,57);
-   lv_obj_set_style_bg_color(markers[i],lv_color_hex(i?orange:mint),0);
-   lv_obj_set_style_bg_opa(markers[i],LV_OPA_COVER,0);
-   titles_obj[i]=label(ai_panel,tx,77,"",0xfff6d8,&pet_font);
-   subtitles_obj[i]=label(ai_panel,tx,103,"",gray,&pet_small_font);
-   badges_obj[i]=label(ai_panel,tx,129,"",mint,&pet_text_font);
- }
- usage=status_container(ai_panel,174,118);
- lv_obj_set_pos(usage,458,46);
- for(int i=0;i<2;i++){
-   const int y=i*37+4;
-   label(usage,11,y,i?"本周":"5小时",gray,&pet_small_font);
-   quota_time[i]=label(usage,61,y,"--/-- --:--",gray,&pet_small_font);
-   quota_number[i]=label(usage,11,y+16,"--",i?amber:mint,&pet_small_font);
-   rect(usage,73,y+22,72,5,0x406b63);
-   quota_fill[i]=status_container(usage,1,5);
-   lv_obj_set_pos(quota_fill[i],73,y+22);
-   lv_obj_set_style_bg_opa(quota_fill[i],LV_OPA_COVER,0);
-   lv_obj_set_style_bg_color(quota_fill[i],lv_color_hex(i?amber:mint),0);
- }
- label(usage,11,78,"余额",gray,&pet_small_font);
- credit_number=label(usage,11,94,"--",mint,&pet_small_font);
- label(usage,95,78,"重置卡",gray,&pet_text_font);
- cards_number=label(usage,95,94,"--",amber,&pet_text_font);
- // Touching either pet selects the assistant used by the physical voice button.
- for(int i=0;i<2;i++){
-   lv_obj_t *touch=lv_obj_create(ai_panel);lv_obj_remove_style_all(touch);lv_obj_set_pos(touch,i?0:232,38);lv_obj_set_size(touch,225,128);lv_obj_clear_flag(touch,LV_OBJ_FLAG_SCROLLABLE);lv_obj_add_flag(touch,LV_OBJ_FLAG_CLICKABLE);lv_obj_add_event_cb(touch,select_cb,LV_EVENT_CLICKED,(void*)(intptr_t)i);
- }
- lv_obj_t *back=status_container(ai_panel,146,35);
- lv_obj_add_flag(back,LV_OBJ_FLAG_CLICKABLE);
- lv_obj_add_event_cb(back, desk_back_cb, LV_EVENT_CLICKED, nullptr);
- label(back,45,8,"语音与用量",0xfff6d8,&pet_text_font);
+ clock_label=label(screen,0,0,"",mint,&lv_font_montserrat_14);
+ lv_obj_add_flag(clock_label,LV_OBJ_FLAG_HIDDEN);
  deskInit(screen, select_desk_pet);
  status_header_init();settings_init();
  standby_screen = lv_obj_create(nullptr);
@@ -476,7 +397,7 @@ static bool update_values(int a,int b,int p,int w,uint32_t r1,uint32_t r2,uint32
   states[0]=a;states[1]=b;primary=p;weekly=w;quota_reset[0]=r1;quota_reset[1]=r2;credit_balance=balance;reset_cards=cards;last_rx=millis();lv_img_set_src(connection_icon,is_ble?&bluetooth_glyph:&usb_glyph);refresh();example_lvgl_unlock();return true;
 }
 // Encrypted screen messages are assembled only in order; actions carry the same request ID.
-static lv_obj_t *dialog_panel=nullptr,*dialog_text=nullptr,*dialog_heading=nullptr,*dialog_left=nullptr,*dialog_right=nullptr,*dialog_prev=nullptr,*dialog_next=nullptr,*dialog_pager=nullptr,*dialog_pet=nullptr,*dialog_pet_name=nullptr,*dialog_tail=nullptr;
+static lv_obj_t *dialog_panel=nullptr,*dialog_text=nullptr,*dialog_heading=nullptr,*dialog_redo=nullptr,*dialog_left=nullptr,*dialog_right=nullptr,*dialog_prev=nullptr,*dialog_next=nullptr,*dialog_pager=nullptr,*dialog_pet=nullptr,*dialog_pet_name=nullptr,*dialog_tail=nullptr;
 static bool dialog_waiting=false;
 static char dialog_buffer[3001];
 static uint32_t dialog_id=0;static uint16_t dialog_len=0,dialog_received=0;static uint8_t dialog_mode=0,dialog_target=0;
@@ -485,27 +406,14 @@ static uint32_t rd32(const uint8_t *p){return (uint32_t)p[0]|(uint32_t)p[1]<<8|(
 static void dialog_action(lv_event_t *e){
  if(dialog_waiting)return;
  int side=(int)(intptr_t)lv_event_get_user_data(e);
- if(dialog_mode==5){screen_dialog_open=false;lv_obj_add_flag(dialog_panel,LV_OBJ_FLAG_HIDDEN);refresh();return;}
+ bool redo=side==6; if(redo)side=0;
  uint8_t action=side>=4?side:(dialog_mode==1?(side?1:0):(side?3:2));
  uint8_t plain[5]={(uint8_t)dialog_id,(uint8_t)(dialog_id>>8),(uint8_t)(dialog_id>>16),(uint8_t)(dialog_id>>24),action};
  uint8_t out[34];out[0]=0xb3;esp_fill_random(out+1,12);mbedtls_gcm_context ctx;mbedtls_gcm_init(&ctx);
  bool ok=mbedtls_gcm_setkey(&ctx,MBEDTLS_CIPHER_ID_AES,VOICE_KEY,256)==0 && mbedtls_gcm_crypt_and_tag(&ctx,MBEDTLS_GCM_ENCRYPT,5,out+1,12,out,1,plain,out+13,16,out+18)==0;mbedtls_gcm_free(&ctx);
  if(!ok||!pet_voice_send(out,sizeof(out)))return;
  if(action>=4){dialog_waiting=true;return;}
- if(action==3){
-   page=dialog_target;dialog_mode=5;
-   lv_label_set_text(dialog_heading,"继续聊");
-   lv_obj_clean(dialog_text);
-   lv_obj_t *prompt=label(dialog_text,0,0,"按一次按键开始说话，再按一次结束。",0xf1f3e9,&pet_text_font);
-   lv_obj_set_width(prompt,lv_pct(100));
-   lv_label_set_text(dialog_left,"返回");
-   lv_obj_clear_flag(lv_obj_get_parent(dialog_left),LV_OBJ_FLAG_HIDDEN);
-   lv_obj_add_flag(lv_obj_get_parent(dialog_right),LV_OBJ_FLAG_HIDDEN);
-   lv_obj_add_flag(lv_obj_get_parent(dialog_prev),LV_OBJ_FLAG_HIDDEN);
-   lv_obj_add_flag(lv_obj_get_parent(dialog_next),LV_OBJ_FLAG_HIDDEN);
-   lv_obj_add_flag(dialog_pager,LV_OBJ_FLAG_HIDDEN);
-   return;
- }
+ if(redo || action==3)touchCommand.store(10+dialog_target);
  screen_dialog_open=false;lv_obj_add_flag(dialog_panel,LV_OBJ_FLAG_HIDDEN);refresh();
 }
 static lv_obj_t *dialog_button(int x,int width,const char *text,uint32_t color,int side){
@@ -571,6 +479,7 @@ static void dialog_init(){
  dialog_pager=label(dialog_panel,165,138,"",gray,&pet_small_font);
  lv_obj_set_width(dialog_pager,51);
  lv_obj_set_style_text_align(dialog_pager,LV_TEXT_ALIGN_CENTER,0);
+ dialog_redo=dialog_button(317,91,"重录",0x396a62,6);
  dialog_left=dialog_button(418,91,"取消",0x396a62,0);
  dialog_right=dialog_button(517,109,"发送",mint,1);
 }
@@ -582,11 +491,11 @@ static void dialog_visibility(lv_obj_t *object,bool visible){
 
 static void render_dialog(uint8_t mode,uint8_t target){
  const uint32_t accent=target?orange:mint;
- lv_label_set_text(dialog_heading,mode==1?"核对语音":mode==2?"回复":mode==3?"任务未完成":"处理中");
+ lv_label_set_text(dialog_heading,mode==1?(target>=8?"核对语音  /  复制到 Mac 剪贴板":"核对语音"):mode==2?"回复":mode==3?"任务未完成":"处理中");
  lv_obj_set_style_text_color(dialog_heading,lv_color_hex(accent),0);
  lv_obj_set_style_bg_color(dialog_tail,lv_color_hex(target?0xbc7a45:0x56847a),0);
  lv_obj_set_style_border_color(dialog_text,lv_color_hex(target?0xbc7a45:0x56847a),0);
- lv_label_set_text(dialog_pet_name,target?"CLAUDE CODE":"CODEX");
+ lv_label_set_text(dialog_pet_name,deskVoiceName(target));
  lv_obj_set_style_text_color(dialog_pet_name,lv_color_hex(accent),0);
  lv_obj_set_style_bg_color(lv_obj_get_parent(dialog_right),lv_color_hex(accent),0);
  draw_dialog_pet();
@@ -627,12 +536,13 @@ static void render_dialog(uint8_t mode,uint8_t target){
  snprintf(counter,sizeof(counter),"%u/%u",current,total);
  lv_label_set_text(dialog_pager,counter);
  dialog_visibility(dialog_pager,multiple);
+ dialog_visibility(lv_obj_get_parent(dialog_redo),mode==1);
  dialog_visibility(lv_obj_get_parent(dialog_prev),multiple && current>1);
  dialog_visibility(lv_obj_get_parent(dialog_next),multiple && current<total);
  lv_label_set_text(dialog_left,mode==1?"取消":"关闭");
- lv_label_set_text(dialog_right,mode==1?"发送":"继续聊");
+ lv_label_set_text(dialog_right,mode==1?(target>=8?"复制并打开":"确认发送"):"继续聊");
  dialog_visibility(lv_obj_get_parent(dialog_left),mode!=4);
- dialog_visibility(lv_obj_get_parent(dialog_right),mode==1||mode==2);
+ dialog_visibility(lv_obj_get_parent(dialog_right),mode==1||(mode==2 && (target==0||target==1||target==2||target==7)));
  dialog_waiting=false;
  lv_obj_clear_flag(dialog_panel,LV_OBJ_FLAG_HIDDEN);
  lv_obj_move_foreground(dialog_panel);
@@ -644,11 +554,12 @@ static void receive_dialog(const uint8_t *v,size_t n){
  if(n<39||n>150)return;uint8_t decoded[122];size_t count=n-29;if(count>sizeof(decoded))return;mbedtls_gcm_context ctx;mbedtls_gcm_init(&ctx);
  int result=mbedtls_gcm_setkey(&ctx,MBEDTLS_CIPHER_ID_AES,VOICE_KEY,256);if(!result)result=mbedtls_gcm_auth_decrypt(&ctx,count,v+1,12,v,1,v+n-16,16,v+13,decoded);mbedtls_gcm_free(&ctx);if(result||count<10)return;
  uint8_t mode=decoded[0],target=decoded[5];uint32_t id=rd32(decoded+1);uint16_t off=(uint16_t)decoded[6]|(uint16_t)decoded[7]<<8,total=(uint16_t)decoded[8]|(uint16_t)decoded[9]<<8;size_t part=count-10;
- if((mode!=1&&mode!=2&&mode!=3&&mode!=4)||target>1||total>3000||off+part>total)return;
+ if((mode!=1&&mode!=2&&mode!=3&&mode!=4)||target>=11||total>3000||off+part>total)return;
  if(off==0){dialog_id=id;dialog_len=total;dialog_received=0;dialog_mode=mode;dialog_target=target;}
  if(id!=dialog_id||mode!=dialog_mode||target!=dialog_target||total!=dialog_len||off!=dialog_received)return;
  memcpy(dialog_buffer+off,decoded+10,part);dialog_received+=part;if(dialog_received!=dialog_len)return;dialog_buffer[dialog_len]=0;
  if(!example_lvgl_lock(500))return;
+ voice_status=0;deskVoiceStatus(0);
  render_dialog(mode,target);
  example_lvgl_unlock();
 }
@@ -696,18 +607,26 @@ extern "C" bool pet_voice_send(const uint8_t *data,size_t len){
  if(len){ble_voice->setValue((uint8_t*)data,len);ble_voice->notify();}return true;
 }
 extern "C" int pet_voice_page(void){return page;}
-extern "C" bool pet_voice_can_record(void){return !screen_dialog_open || dialog_mode==5;}
+extern "C" bool pet_begin_record(int expected){
+ if(!example_lvgl_lock(500))return false;
+ int id=-1;
+ if(!screen_dialog_open && !voice_status && lv_obj_has_flag(settings_panel,LV_OBJ_FLAG_HIDDEN))
+     id=deskVoiceTarget();
+ const bool ok=id>=0 && (expected<0 || id==expected);
+ if(ok){page=id;voice_status=1;deskVoiceStatus(1);}
+ example_lvgl_unlock();
+ return ok;
+}
 extern "C" void pet_voice_status(int status){
- if(example_lvgl_lock(500)){
- voice_status=status;
- if((status==1 || status==4) && !deskAiVisible())show_ai(true);
- if(screen_dialog_open && dialog_mode==5 && status>0){
-   lv_obj_clean(dialog_text);
-   const char *message=status==1?"录音中，再按一次结束。":status==2?"录音传输中，请稍候。":status==3?"正在识别，请稍候。":"语音不可用，请检查蓝牙连接。";
-   lv_obj_t *prompt=label(dialog_text,0,0,message,0xf1f3e9,&pet_text_font);
-   lv_obj_set_width(prompt,lv_pct(100));
+ if(example_lvgl_lock(-1)){
+   if(!screen_dialog_open){
+     if(status==3)voiceSentAt=millis();
+     voice_status=status;
+     deskVoiceStatus(status);
+     refresh();
+   }
+   example_lvgl_unlock();
  }
- refresh();example_lvgl_unlock();}
 }
 void setup(){
  normal_cpu_mhz=getCpuFrequencyMhz();
@@ -748,7 +667,7 @@ static void update_battery(){
   }
 }
 void loop() {
-  if (digitalRead(EXAMPLE_PIN_NUM_SYS_OUT) == LOW) pet_screen_button();
+
   update_battery();
 
   while (Serial.available()) {

@@ -6,7 +6,8 @@
 #include "voice_capture.h"
 #include "voice_key.h"
 #include "press_toggle.h"
-extern "C" bool pet_voice_can_record(void);
+extern "C" bool pet_begin_record(int expected);
+extern "C" int pet_take_voice_command();
 extern "C" bool pet_screen_button(void);
 extern "C" bool pet_screen_is_standby(void);
 
@@ -32,12 +33,17 @@ static void task(void*){
  bool initialized=pet_audio_init();Serial.printf("VOICE_DIAG,PREPARE,%s,%u\n",initialized?"READY":"FAILED",(unsigned)(millis()-init_start));
  for(;;){
   if(initialized && !paused && pet_screen_is_standby()) paused=pet_audio_pause();
-  if(digitalRead(0)!=LOW){armed=true;vTaskDelay(pdMS_TO_TICKS(20));continue;}
-  if(!armed){vTaskDelay(pdMS_TO_TICKS(20));continue;}armed=false;vTaskDelay(pdMS_TO_TICKS(45));if(digitalRead(0)!=LOW)continue;
-  if(pet_screen_button()){while(digitalRead(0)==LOW)vTaskDelay(pdMS_TO_TICKS(30));continue;}
-  if(!pet_voice_can_record()){while(digitalRead(0)==LOW)vTaskDelay(pdMS_TO_TICKS(30));continue;}
+  int command=pet_take_voice_command();
+  bool touch=command>=10;
+  if(!touch){
+    if(digitalRead(0)!=LOW){armed=true;vTaskDelay(pdMS_TO_TICKS(20));continue;}
+    if(!armed){vTaskDelay(pdMS_TO_TICKS(20));continue;}
+    armed=false;vTaskDelay(pdMS_TO_TICKS(45));if(digitalRead(0)!=LOW)continue;
+  }
+  if(pet_screen_button() || !pet_begin_record(touch?command-10:-1))continue;
+  armed=false;
   if(!pet_voice_send(nullptr,0)){Serial.println("VOICE_DIAG,NO_BLE");pet_voice_status(4);while(digitalRead(0)==LOW)vTaskDelay(pdMS_TO_TICKS(30));vTaskDelay(pdMS_TO_TICKS(2500));pet_voice_status(0);continue;}
-  Serial.println("VOICE_DIAG,START");pet_voice_status(1);
+  Serial.println("VOICE_DIAG,START");
   if(!initialized){initialized=pet_audio_init();if(!initialized){Serial.println("VOICE_DIAG,INIT_FAILED");pet_voice_status(4);while(digitalRead(0)==LOW)vTaskDelay(pdMS_TO_TICKS(30));vTaskDelay(pdMS_TO_TICKS(2500));pet_voice_status(0);continue;}}
   if(paused){
    if(!pet_audio_resume()){Serial.println("VOICE_DIAG,RESUME_FAILED");pet_voice_status(4);vTaskDelay(pdMS_TO_TICKS(2500));pet_voice_status(0);continue;}
@@ -45,9 +51,11 @@ static void task(void*){
   }
   uint8_t *encoded=(uint8_t*)heap_caps_malloc(128000,MALLOC_CAP_SPIRAM);if(!encoded){Serial.println("VOICE_DIAG,ALLOC_FAILED");pet_voice_status(4);vTaskDelay(pdMS_TO_TICKS(2500));pet_voice_status(0);continue;}
   int16_t samples[512];Adpcm state;size_t used=0;unsigned long start=millis();int page=pet_voice_page();bool ok=true;uint64_t energy[2]={0,0};uint32_t frames=0;int peak[2]={0,0};
-  PressToggle toggle;bool stopped_by_press=false;
+  PressToggle toggle;bool stopped_by_press=false,cancelled=false;
   while(millis()-start<30000 && used<127900){
-   if(toggle.update(digitalRead(0)==LOW,millis())){stopped_by_press=true;break;}
+   int request=pet_take_voice_command();
+   if(request==3){cancelled=true;break;}
+   if(request==2 || toggle.update(digitalRead(0)==LOW,millis())){stopped_by_press=true;break;}
    int read_result=pet_audio_read(samples,sizeof(samples));if(read_result!=0){Serial.printf("VOICE_DIAG,READ_FAILED,%d\n",read_result);ok=false;break;}
    uint64_t block[2]={0,0};
    for(int i=0;i<256;i++)for(int ch=0;ch<2;ch++){
@@ -57,6 +65,7 @@ static void task(void*){
    for(int i=0;i<256;i+=2)encode_sample(state,samples[i*2+selected],encoded,used,128000);
   }
   while(digitalRead(0)==LOW)vTaskDelay(pdMS_TO_TICKS(20));
+  if(cancelled){free(encoded);pet_voice_status(0);continue;}
   if(state.half && used<128000)encoded[used++]=state.nibble;
   Serial.printf("VOICE_DIAG,RECORD,%u,%u,LEVEL,%u,%u,PEAK,%d,%d,STOP,%s\n",(unsigned)used,(unsigned)(millis()-start),(unsigned)(frames?energy[0]/frames:0),(unsigned)(frames?energy[1]/frames:0),peak[0],peak[1],stopped_by_press?"PRESS":"LIMIT");if(!ok || used<1000){Serial.println("VOICE_DIAG,TOO_SHORT_OR_READ_FAILED");free(encoded);pet_voice_status(4);vTaskDelay(pdMS_TO_TICKS(2500));pet_voice_status(0);continue;}
   pet_voice_status(2);uint8_t session[8];esp_fill_random(session,sizeof(session));mbedtls_gcm_context ctx;mbedtls_gcm_init(&ctx);
@@ -68,7 +77,7 @@ static void task(void*){
   }
   if(ok)ok=send_packet(&ctx,session,0xa3,seq,(uint8_t)page,nullptr,0);
   Serial.printf("VOICE_DIAG,TRANSFER,%s,%u\n",ok?"SENT":"FAILED",(unsigned)seq);
-  mbedtls_gcm_free(&ctx);free(encoded);pet_voice_status(ok?3:4);vTaskDelay(pdMS_TO_TICKS(2000));pet_voice_status(0);
+  mbedtls_gcm_free(&ctx);free(encoded);pet_voice_status(ok?3:4);if(!ok){vTaskDelay(pdMS_TO_TICKS(2000));pet_voice_status(0);}
  }
 }
 void pet_voice_start(void){xTaskCreatePinnedToCore(task,"pet_voice",6144,nullptr,2,nullptr,1);}

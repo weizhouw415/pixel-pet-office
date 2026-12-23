@@ -66,4 +66,31 @@ START
   "$dir/start"
   echo "未启用用户 systemd，已安装登录时启动。"
 fi
-echo "办公室已接入 https://pets.weizhou.wang/ 。只上报状态和进行中的任务数。请在任务结束后执行 hermes gateway restart 加载插件。"
+echo "状态采集已接入。首次安装状态插件后，请在任务结束时重启网关。"
+if [ "${1:-}" = --voice ]; then
+  if ! systemctl --user show-environment >/dev/null 2>&1; then
+    echo "没有用户 systemd，运行 python3 $dir/hermes.py --voice-worker 接收语音任务。"
+    exit 1
+  fi
+  cat > "$HOME/.config/systemd/user/pixel-office-voice.service" <<'UNIT'
+[Unit]
+Description=Pixel Office confirmed Hermes voice requests
+[Service]
+ExecStart=/usr/bin/python3 "%h/.local/share/pixel-office/hermes.py" --voice-worker
+Restart=on-failure
+RestartSec=15
+UMask=0077
+NoNewPrivileges=true
+[Install]
+WantedBy=default.target
+UNIT
+  systemctl --user daemon-reload
+  systemctl --user enable pixel-office-voice
+  systemctl --user restart pixel-office-voice
+  sleep 1
+  systemctl --user is-active --quiet pixel-office-voice || {
+    echo "语音接收端未启动，请检查 Hermes CLI 和 journalctl --user -u pixel-office-voice -n 10"
+    exit 1
+  }
+  echo "已开启 WSL Hermes 语音任务。"
+fi
