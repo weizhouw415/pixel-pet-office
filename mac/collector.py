@@ -74,12 +74,16 @@ def mini():
 
 
 def workbuddy():
+    # Hooks report interactive state. Preserve database tracking for automation.
+    events = hook('workbuddy')
+    if events[0] in (2, 1, 4, 3):
+        return events
     with dbfile('.workbuddy/workbuddy.db') as db:
         n = db.execute('SELECT count(*) FROM automation_runtime_state WHERE running=1').fetchone()[0]
         n += db.execute("SELECT count(*) FROM sessions WHERE deleted_at IS NULL "
                         "AND lower(status) IN ('running','processing') AND updated_at>?",
                         (int((time.time()-1800)*1000),)).fetchone()[0]
-        return [1,min(254,n),0] if n else ONLINE
+        return [1,min(254,n),0] if n else [0,0,0]
 
 
 def antigravity():

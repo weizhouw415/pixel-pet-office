@@ -6,6 +6,11 @@ const order=OfficeArt.people.map(p=>p[2]);
 assert.deepEqual(order,'codex claude agy mini hermes-fc hermes-wsl workbuddy gemini kimi qwen doubao'.split(' '));
 assert.deepEqual(OfficeArt.people[5],['pupu','pupu','hermes-wsl','pupu']);
 assert.equal(OfficeArt.people[4][3],'Hermes · 服务器');
+assert.deepEqual(OfficeArt.seatOrder.map(i=>order[i]),'codex agy workbuddy mini hermes-fc hermes-wsl claude gemini kimi qwen doubao'.split(' '));
+for(const [floor,want] of [[0,[0,2,6,3,4,5]],[1,[1,7,8,9,10]]]) {
+ const targets=art.paint({floor,status:order.map(()=>0)},3,new Date(),false).filter(t=>t.id.startsWith('pet'));
+ assert.deepEqual(targets.map(t=>Number(t.id.slice(3))),want);
+}
 const faces=new Set();
 for(let i=0;i<11;i++){
   const img=createCanvas(60,66);

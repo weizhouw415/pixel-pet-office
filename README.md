@@ -31,8 +31,8 @@ Pixel Pet Office 把 Mac、Linux 服务器和 Windows WSL 上的 Agent 放进同
 
 | 楼层 | 上排 · 从左到右 | 下排 · 从左到右 |
 | --- | --- | --- |
-| **1F** | Codex、Claude Code、Antigravity | Mini Harness、Hermes（服务器）、Hermes（WSL） |
-| **2F** | WorkBuddy、Gemini、Kimi | QwenWorkCN、DoubaoWork、预留席 |
+| **1F** | Codex、Antigravity、WorkBuddy | Mini Harness、Hermes（服务器）、Hermes（WSL） |
+| **2F** | Claude Code、Gemini、Kimi | QwenWorkCN、DoubaoWork、预留席 |
 
 ### 查看工位档案
 

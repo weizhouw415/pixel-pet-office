@@ -1,5 +1,5 @@
 'use strict';
-const {people,states,makePainter}=OfficeArt;
+const {people,seatOrder,states,makePainter}=OfficeArt;
 const byId=id=>document.getElementById(id), room=byId('room');
 const painter=makePainter(room.getContext('2d'));
 const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -86,8 +86,9 @@ function refresh(){
   if(!locked){
     const roster=byId('roster'), active=document.activeElement?.dataset.seat;
     roster.replaceChildren();
-    for(let i=floor*6;i<floor*6+6;i++){
-      if(!people[i]){roster.append(el('div','＋  预留工位','card empty'));continue}
+    for(let slot=floor*6;slot<floor*6+6;slot++){
+      const i=seatOrder[slot];
+      if(i===undefined){roster.append(el('div','＋  预留工位','card empty'));continue}
       const s=state(i), item=el('button',undefined,'card'), text=el('span'), tag=el('small');
       if(s===1)work++;if(s===2)wait++;
       tag.append(el('i','','led s'+s),document.createTextNode(nameOf(i)));

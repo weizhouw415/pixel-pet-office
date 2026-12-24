@@ -17,11 +17,56 @@ func finish(_ status:String) {
         try? ([status]+lines).joined(separator:"\n").write(to:output,atomically:true,encoding:.utf8)
     }
 }
+struct Control: AccountNode {
+    let element: AXUIElement
+    var role: String { string("AXRole") ?? "" }
+    var children: [Control] { ((value(element,"AXChildren") as? [AXUIElement]) ?? []).map(Control.init) }
+    var parent: Control? {
+        guard let p=value(element,"AXParent"), CFGetTypeID(p)==AXUIElementGetTypeID() else {return nil}
+        return Control(element:p as! AXUIElement)
+    }
+    func string(_ key:String) -> String? {value(element,key) as? String}
+    func flag(_ key:String) -> Bool {value(element,key) as? Bool == true}
+    func press() -> Bool {AXUIElementPerformAction(element,kAXPressAction as CFString) == .success}
+}
+
+func locked() -> Bool {
+    guard let session=CGSessionCopyCurrentDictionary() as? [String:Any] else {return true}
+    return session["CGSSessionScreenIsLocked"] as? Bool == true
+}
+
+func readAccount(_ app:NSRunningApplication,root:AXUIElement,seat:Int) {
+    let menu=AccountMenu<Control>(seat:seat, windows:{
+        var items=(value(root,"AXWindows") as? [AXUIElement] ?? []).map(Control.init).filter{$0.role=="AXWindow"}
+        if let focus=value(root,"AXFocusedUIElement"),CFGetTypeID(focus)==AXUIElementGetTypeID() {
+            let item=Control(element:focus as! AXUIElement)
+            if item.role=="AXMenu" {items.insert(item,at:0)}
+        }
+        return items
+    }, background:{!app.isActive && !app.isHidden && !app.isTerminated && !locked()})
+    if let amount=menu.read(automatic:CommandLine.arguments.contains("--balance-\(seat)")) {
+        emit("\(seat) 积分余额 "+amount)
+    }
+}
+
+// Check the signed app's own permission without replacing a live balance report.
+if CommandLine.arguments.contains("--check-access") {
+    print(!AXIsProcessTrusted() ? "permission" : (locked() ? "locked" : "ok"))
+    exit(0)
+}
 if !AXIsProcessTrusted() {finish("permission");exit(77)}
+if locked() {
+    finish("locked");exit(0)
+}
 for app in NSWorkspace.shared.runningApplications {
     guard let file=app.bundleURL?.deletingPathExtension().lastPathComponent,let seat=seats[file] else {continue}
     let root=AXUIElementCreateApplication(app.processIdentifier)
     AXUIElementSetMessagingTimeout(root,0.12)
+    if seat==6 || seat==9 {
+        let expected=seat==6 ? "com.tencent.workbuddy.mac" : "cn.qwenwork.desktop.mac"
+        if app.bundleIdentifier==expected {readAccount(app,root:root,seat:seat)}
+        continue
+    }
     var queue = (value(root,"AXWindows") as? [AXUIElement]) ?? []
     if seat==8 {
         var nodes=queue
@@ -82,21 +127,9 @@ for app in NSWorkspace.shared.runningApplications {
         count+=1
         guard let role=value(element,"AXRole") as? String else {continue}
         if ["AXTextArea","AXTextField","AXDocument","AXTable","AXList","AXOutline"].contains(role){continue}
-        if (seat==6 || seat==9) && role=="AXMenu" {
-            // In WorkBuddy, the label and the number are separate children of the same button.
-            for child in (value(element,"AXChildren") as? [AXUIElement]) ?? [] {
-                guard ["AXButton","AXMenuItem","AXGroup"].contains(value(child,"AXRole") as? String ?? "") else {continue}
-                let parts=((value(child,"AXChildren") as? [AXUIElement]) ?? []).prefix(2)
-                let pair=parts.compactMap { value($0,"AXValue") as? String }
-                if pair.count==2 && pair[0]=="积分余额" && pair[1].range(of:#"^[0-9,.]+$"#,options:.regularExpression) != nil {
-                    emit("\(seat) 积分余额 "+pair[1])
-                }
-            }
-        }
         if ["AXButton","AXMenuItem","AXStaticText","AXMenuButton","AXProgressIndicator"].contains(role){
             for key in (role=="AXStaticText" ? ["AXValue"] : ["AXTitle","AXDescription"]) {
                 guard let s=value(element,key) as? String,s.count<64 else {continue}
-                if seat==6 && role != "AXButton" {continue}
                 guard
                       s.range(of:#"^(可用积分|剩余积分|积分余额|积分|可用额度|剩余额度|5\s*小时|本周|周额度|当前周期|Credits|Weekly|5h|Pro|Flash)\s*[:：]?\s*(剩余|可用|Remaining)?\s*[\d,.]+\s*(%|积分|分|点|credits)?(\s*刷新\s*购买积分)?$"#,options:[.regularExpression,.caseInsensitive]) != nil else {continue}
                 emit("\(seat) \(s)")

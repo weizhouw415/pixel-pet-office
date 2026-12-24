@@ -14,6 +14,7 @@ const people = [
   ['Qwen','qwen','qwen','QwenWorkCN'],
   ['Doubao','doubao','doubao','DoubaoWork']
 ];
+const seatOrder = [0,2,6,3,4,5,1,7,8,9,10];
 const states = ['空闲','工作中','待确认','已完成','异常','离线','未知','在线'];
 const palette = ['#fff2c7','#77ebda','#ffd552','#a7ec85','#ff8176','#bccbd7','#ded7fc','#87cdfb'];
 const alphabet = {
@@ -497,7 +498,7 @@ function makePainter(c) {
     interior();
     const first=model.floor*count;
     for(let j=0;j<count;j++){
-      const i=first+j;
+      const i=seatOrder[first+j] ?? 11;
         const x=92+(j%3)*159, y=j<3?73:136;
         desk(x,y,i);
         if(people[i])point('pet'+i,people[i][0]+'，'+states[model.status[i]],x-77,y-29,154,62);
@@ -518,5 +519,5 @@ function makePainter(c) {
     }
   };
 }
-globalThis.OfficeArt={people,states,palette,makePainter};
+globalThis.OfficeArt={people,seatOrder,states,palette,makePainter};
 })();

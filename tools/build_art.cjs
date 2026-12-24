@@ -28,8 +28,9 @@ const sprites=[],faces=[];
 for(const floor of [0,1]){
   const base=render(floor);
   output('floor'+floor,base);
-  for(let seat=floor*6;seat<Math.min(11,floor*6+6);seat++){
-    const y0=seat%6<3?42:105, x0=seat%3*159+15;
+  for(let slot=floor*6;slot<Math.min(11,floor*6+6);slot++){
+    const seat=OfficeArt.seatOrder[slot];
+    const y0=slot%6<3?42:105, x0=slot%3*159+15;
     for(let s=0;s<8;s++){
       for(let phase=0;phase<2;phase++){
         const target=render(floor,seat,s,72+phase*3-(seat*7+1));
@@ -42,14 +43,14 @@ for(const floor of [0,1]){
           values.push(from-y0*640,p-from,color);
         }
         values.push(0,0,0);
-        const key='delta'+sprites.length;
+        const key='delta'+seat+'_'+s+'_'+phase;
         output(key,values);
-        sprites.push(key);
+        sprites[seat*16+s*2+phase]=key;
       }
       const face=createCanvas(20,22), pen=face.getContext('2d');
       OfficeArt.makePainter(pen).portrait(seat,s,3,1);
-      const key='face'+faces.length;
-      output(key,rgb(pen,20,22));faces.push(key);
+      const key='face'+seat+'_'+s;
+      output(key,rgb(pen,20,22));faces[seat*8+s]=key;
     }
   }
 }

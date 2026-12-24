@@ -1,4 +1,4 @@
-"""Package the read-only quota helper so macOS grants access to it alone."""
+"""Package the local quota helper so macOS grants access to it alone."""
 from pathlib import Path
 import hashlib
 import os
@@ -13,8 +13,16 @@ APP='Pixel Office Usage.app'
 
 def package(station,source):
     src=source/'SeatLabels.swift'
-    fingerprint=hashlib.sha256(src.read_bytes()).hexdigest()
+    menu=source/'AccountMenu.swift'
+    fingerprint=hashlib.sha256(src.read_bytes()+menu.read_bytes()).hexdigest()
+    # Preserve the previously authorized build when upgrading an older Mac.
     dest=station/APP
+    if dest.exists():
+        current=dest/'Contents/Info.plist'
+        if (station/'updates'/APP).exists() or not current.exists() or plistlib.loads(
+                current.read_bytes()).get('SourceHash')!=fingerprint:
+            dest=station/'updates'/APP
+            dest.parent.mkdir(mode=0o700,exist_ok=True)
     info=dest/'Contents/Info.plist'
     if info.exists() and plistlib.loads(info.read_bytes()).get('SourceHash')==fingerprint:
         if subprocess.run(['codesign','--verify',str(dest)]).returncode==0:return
@@ -22,11 +30,13 @@ def package(station,source):
         app=Path(tmp)/APP
         binary=app/'Contents/MacOS/SeatLabels'
         binary.parent.mkdir(parents=True)
-        subprocess.run(['swiftc','-O',str(src),'-o',str(binary)],check=True)
+        main=Path(tmp)/'main.swift'
+        shutil.copyfile(src,main)
+        subprocess.run(['swiftc','-O',str(main),str(menu),'-o',str(binary)],check=True)
         meta=dict(CFBundleIdentifier='local.pixel-office.usage',CFBundleName='Pixel Office Usage',
                   CFBundleExecutable='SeatLabels',CFBundlePackageType='APPL',LSUIElement=True,
                   CFBundleShortVersionString='1.0',CFBundleVersion='1',SourceHash=fingerprint,
-                  NSAccessibilityUsageDescription='仅在本机读取已打开的账户用量和剩余积分，同步到你的桌面小板。')
+                  NSAccessibilityUsageDescription='在本机读取用量，并在后台打开 WorkBuddy 和千问办公的账号菜单同步积分。')
         (app/'Contents/Info.plist').write_bytes(plistlib.dumps(meta))
         subprocess.run(['codesign','--force','--sign','-',str(app)],check=True)
         if dest.exists():

@@ -355,6 +355,11 @@ void badgeText(uint8_t value, char *result, size_t capacity) {
 }
 
 constexpr unsigned seats=11;
+constexpr uint8_t seatOrder[seats]={0,2,6,3,4,5,1,7,8,9,10};
+unsigned seatPosition(unsigned id) {
+    for (unsigned slot=0;slot<seats;++slot) if (seatOrder[slot]==id) return slot;
+    return 0;
+}
 constexpr const char *names[] = {"Codex","Claude Code","Antigravity","Mini Harness","Hermes / FC","pupu",
                                   "WorkBuddy","Gemini","Kimi","QwenWorkCN","DoubaoWork"};
 constexpr const char *statusNames[] = {"空闲","工作中","待确认","已完成","异常","离线","状态未知","在线","待接入"};
@@ -397,7 +402,7 @@ void paintOffice() {
     const uint32_t step=millis()/500;
     bool warning=false, moving=false;
     for (unsigned i=0;i<seats;i++) {
-        if(i/6==floorIndex) moving|=states[i]==1||states[i]==2||states[i]==3;
+        if(seatPosition(i)/6==floorIndex) moving|=states[i]==1||states[i]==2||states[i]==3;
         else warning|=states[i]==2||states[i]==4;
     }
     if(!roomDirty && (!moving || step==lastStep)) return;
@@ -406,9 +411,10 @@ void paintOffice() {
     setVisible(alert,warning);
     colorBlock(statusDot,cloud?0x7de4b7:0xe59757,0,4);
     memcpy(pixels565, floorIndex?OfficeArt::floor1:OfficeArt::floor0, 2*width*height);
-    for(unsigned i=floorIndex*6;i<seats && i/6==floorIndex;i++){
+    for(unsigned slot=floorIndex*6;slot<seats && slot/6==floorIndex;slot++){
+        const unsigned i=seatOrder[slot];
         unsigned s=states[i]<8?states[i]:6;
-        uint16_t *dst=pixels565+(i%6<3?42:105)*width;
+        uint16_t *dst=pixels565+(slot%6<3?42:105)*width;
         const unsigned phase=(s==1||s==2||s==3)?step%2:0;
         for(const uint16_t *patch=OfficeArt::frames[i*16+s*2+phase];patch[1];patch+=3)
             for(int n=0;n<patch[1];++n) dst[patch[0]+n]=patch[2];
@@ -461,8 +467,8 @@ void home() {
     button(deskBody,259,0,122,44,ClockPage,0);
     button(deskBody,459,0,44,44,Apps,0);
     for(unsigned k=0;k<6;++k){
-        unsigned i=floorIndex*6+k;
-        if(i<seats)button(deskBody,15+k%3*159,44+k/3*63,154,62,64+i,0);
+        unsigned slot=floorIndex*6+k;
+        if(slot<seats)button(deskBody,15+k%3*159,44+k/3*63,154,62,64+seatOrder[slot],0);
     }
     rail=block(deskBody,509,44,131,128);
     roomDirty=true;
@@ -504,7 +510,7 @@ void renderAgent() {
     const unsigned state=states[selected];
     char line[112]={};
     addFace(seatInfo,51,48,selected,state);
-    snprintf(line,sizeof(line),"%uF   /   %02u",1+selected/6,1+selected%6);
+    snprintf(line,sizeof(line),"%uF   /   %02u",1+seatPosition(selected)/6,1+seatPosition(selected)%6);
     centered(seatInfo,40,146,99,line,ink);
     auto *card=block(seatInfo,182,40,450,126);
     colorBlock(card,0xfff5d7,0x854a2d,6);
@@ -862,7 +868,7 @@ void navigate(lv_event_t *event) {
             selectAssistant(action==Record ? selected : -1);
         return;
     }
-    if (action>=64 && action<64+int(seats)) { secondaryGroup=false;expanded=false;selected=action-64; floorIndex=selected/6; show(View::Agent); return; }
+    if (action>=64 && action<64+int(seats)) { secondaryGroup=false;expanded=false;selected=action-64; floorIndex=seatPosition(selected)/6; show(View::Agent); return; }
     if (action >= 32 && action < 32 + int(inboxCount)) return openMessage(inbox[action - 32]);
     if (action >= 16 && action < 22) return requestLaunch(action - 16);
     switch (action) {
@@ -873,8 +879,8 @@ void navigate(lv_event_t *event) {
             if (view != View::Home) show(view == View::Detail ? View::Inbox : View::Home);
             break;
         case Prev: case Next:
-            secondaryGroup=false;expanded=false;selected=(selected+(action==Next?1:seats-1))%seats;
-            floorIndex=selected/6;
+            secondaryGroup=false;expanded=false;selected=seatOrder[(seatPosition(selected)+(action==Next?1:seats-1))%seats];
+            floorIndex=seatPosition(selected)/6;
             renderAgent();
             break;
         case MacList: case BoardList:
@@ -1109,7 +1115,7 @@ void deskOfficeReport() {
 
 int deskVoiceTarget(){
     if(view!=View::Agent && view!=View::Home)return -1;
-    if(view==View::Home){floorIndex=selected/6;show(View::Agent);}
+    if(view==View::Home){floorIndex=seatPosition(selected)/6;show(View::Agent);}
     return selected;
 }
 const char *deskVoiceName(unsigned id){

@@ -167,3 +167,128 @@ class Seats(unittest.TestCase):
             rows=seat_usage.visible()
         self.assertEqual(rows[8][:3],[4,77,255])
         self.assertEqual(rows[9][5],123456)
+
+    def test_workbuddy_and_qwen_realtime_auth(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp, patch.object(seat_usage,'ROOT',Path(tmp)):
+            rt=Path(tmp,'runtime');rt.mkdir()
+            (rt/'seat-auth.json').write_text(json.dumps({
+                'workbuddy':{'token':'wb-tok','domain':'www.workbuddy.cn'},
+                'qwen':{'token':'qw-tok','base_url':'https://qwen.example'},
+            }))
+            wb_resp={'data':{'Packages':[
+                {'PackageCode':'p1','CycleRemainCapacity':'1200.50'},
+                {'PackageCode':'p2','CycleRemainCapacity':300.25},
+                {'PackageCode':'p3','CycleRemainCapacity':-5},
+            ]}}
+            with patch.object(seat_usage,'http_json',return_value=wb_resp) as post:
+                rows=seat_usage.workbuddy()
+            self.assertEqual(rows[6][0],2)
+            self.assertEqual(rows[6][5],150075)
+            self.assertEqual(post.call_args.args[0],'https://www.workbuddy.cn/billing/meter/get-user-resource-summary')
+            self.assertEqual(post.call_args.args[2]['Authorization'],'Bearer wb-tok')
+
+            with patch.object(seat_usage,'run',return_value=json.dumps({'data':{'availableCredits':'2100.00'}})) as run_cmd:
+                rows=seat_usage.qwen()
+            self.assertEqual(rows[9][5],210000)
+            args=run_cmd.call_args.args[0]
+            self.assertEqual(args[1:],['user','balance','-o','json'])
+            self.assertNotIn('qw-tok',args)
+
+    def test_balance_missing_is_not_zero(self):
+        with patch.object(seat_usage,'seat_auth',return_value={'token':'test-only'}):
+            for payload in ({'data':{'Packages':[]}}, {'data':{'Packages':[{}]}},
+                            {'code':403,'data':{'Packages':[{'CycleRemainCapacity':123}]}}):
+                with patch.object(seat_usage,'http_json',return_value=payload):
+                    self.assertEqual(seat_usage.workbuddy(),{})
+            with patch.object(seat_usage,'http_json',return_value={'data':{'Packages':[{'CycleRemainCapacity':0}]}}):
+                self.assertEqual(seat_usage.workbuddy()[6][5],0)
+        with patch.object(seat_usage,'run',return_value='{"error":"expired","balance":0}'):
+            self.assertEqual(seat_usage.qwen(),{})
+        with patch.object(seat_usage,'read_labels',return_value='6 积分余额 1,2.3\n9 积分余额 0.00'):
+            data=seat_usage.visible()
+            self.assertNotIn(6,data)
+            self.assertEqual(data[9][5],0)
+
+    def test_no_credentials_needed_and_no_custom_token_destination(self):
+        for config in ({},{'token':'example','domain':'other.invalid'}):
+            with patch.dict(seat_usage.os.environ,{},clear=True),patch.object(seat_usage,'seat_auth',return_value=config),patch.object(seat_usage,'http_json') as post:
+                self.assertEqual(seat_usage.workbuddy(),{})
+                post.assert_not_called()
+
+    def test_app_auto_read_arguments_and_locked_status(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp,patch.object(seat_usage,'ROOT',Path(tmp)),patch.object(seat_usage,'run') as run:
+            root=Path(tmp)
+            (root/'Pixel Office Usage.app').mkdir()
+            (root/'runtime').mkdir()
+            response=root/'runtime/label-result'
+            response.write_text("locked")
+            with self.assertRaises(OSError):
+                seat_usage.read_labels()
+            def report(*args):
+                tmp=response.with_suffix('.next')
+                tmp.write_text(response.read_text())
+                tmp.replace(response)
+            run.side_effect=report
+            usage=seat_usage.SeatUsage()
+            usage.refresh((seat_usage.visible,))
+            self.assertEqual((root/'runtime/seat-labels.status').read_text(),'locked')
+            self.assertEqual(usage.cache,{})
+            self.assertEqual(run.call_args.args[0][-3:],['--args','--balance-6','--balance-9'])
+            response.write_text("ok\n6 积分余额 1,203.78\n9 积分余额 14")
+            usage.refresh((seat_usage.visible,))
+            self.assertEqual(usage.due(),[])
+            self.assertEqual(usage.cache[6][1][5],120378)
+            self.assertEqual(usage.cache[9][1][5],1400)
+            usage.next=usage.next_menu=float('inf')
+            packets=[struct.unpack('<5B4I',raw) for raw in usage.packets(lambda t:t)]
+            self.assertEqual([(r[1],r[2],r[7]) for r in packets],[(6,2,120378),(9,2,1400)])
+
+    def test_balance_freshness_and_source_precedence(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp,patch.object(seat_usage,'ROOT',Path(tmp)),patch.object(seat_usage.time,'time',return_value=2000) as wall,patch.object(seat_usage.time,'monotonic',return_value=1) as timer:
+            (Path(tmp)/'runtime').mkdir()
+            usage=seat_usage.SeatUsage()
+            def menu(text):
+                with patch.object(seat_usage,'read_labels',return_value=text):
+                    usage.refresh((seat_usage.visible,))
+            menu('6 积分余额 23.01')
+            self.assertEqual(usage.due(),[])
+            timer.return_value=62
+            wall.return_value=2061
+            menu('6 积分余额 23.01')
+            self.assertEqual(usage.cache[6][1][3],2000)
+            usage.refresh((lambda:{9:seat_usage.points(90)},))
+            menu('9 积分余额 12.00')
+            self.assertEqual(usage.cache[9][1][5],9000)
+            timer.return_value=302
+            self.assertEqual(usage.due(),[6,9])
+            menu('')
+            wall.return_value=2400
+            timer.return_value=370
+            menu('9 积分余额 0.00')
+            self.assertEqual(usage.cache[9][1][5],0)
+            self.assertEqual(dict(seat_usage.recent_points())[6][3],2000)
+            wall.return_value=88401
+            self.assertNotIn(6,dict(seat_usage.recent_points()))
+
+    def test_upgrade_keeps_working_reader_until_authorized(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp,patch.object(seat_usage,'ROOT',Path(tmp)):
+            root=Path(tmp)
+            app=root/'Pixel Office Usage.app'
+            update=root/'updates'/app.name
+            app.mkdir()
+            update.mkdir(parents=True)
+            (root/'runtime').mkdir()
+            denied=seat_usage.subprocess.CalledProcessError(77,str(update))
+            with patch.object(seat_usage,'app_labels',side_effect=[denied,'old','old','new']) as read:
+                self.assertEqual(seat_usage.read_labels(),'old')
+                self.assertEqual(seat_usage.read_labels(),'old')
+                with patch.object(seat_usage.time,'time',return_value=seat_usage.time.time()+61):
+                    self.assertEqual(seat_usage.read_labels(),'new')
+                self.assertEqual([c.args[0] for c in read.call_args_list],[update,app,app,update])
+                self.assertFalse((root/'runtime/usage-update.status').exists())
+            (root/'runtime/no-auto-balance').touch()
+            self.assertEqual(seat_usage.SeatUsage().due(),[])

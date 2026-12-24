@@ -9,6 +9,7 @@ import struct
 import subprocess
 import threading
 import time
+import urllib.request
 
 HOME = Path.home()
 ROOT = Path(__file__).resolve().parent
@@ -47,18 +48,97 @@ def agy():
     return groups
 
 
+def seat_auth(name):
+    try:
+        data=json.loads((ROOT/'runtime'/'seat-auth.json').read_text())
+        if isinstance(data,dict) and isinstance(data.get(name),dict):
+            return data[name]
+    except (OSError,ValueError,TypeError):pass
+    return {}
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def http_json(url, payload=None, headers=None, timeout=12):
+    req_headers={'Accept':'application/json'}
+    if headers:req_headers.update(headers)
+    body=None
+    if payload is not None:
+        if isinstance(payload,bytes):body=payload
+        else:
+            body=json.dumps(payload).encode('utf-8')
+            req_headers.setdefault('Content-Type','application/json')
+    req=urllib.request.Request(url,data=body,headers=req_headers)
+    with urllib.request.build_opener(NoRedirect()).open(req,timeout=timeout) as resp:
+        return json.loads(resp.read(262144).decode('utf-8'))
+
+
 def points(value):
-    cents=Decimal(str(value).replace(',',''))*100
+    raw=str(value).strip()
+    if not re.fullmatch(r'(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:[.][0-9]+)?',raw):
+        raise ValueError()
+    cents=Decimal(raw.replace(',',''))*100
     if not cents.is_finite() or not 0<=cents<UNKNOWN:raise ValueError()
     return [2,255,255,0,0,int(cents),UNKNOWN]
 
 
+def workbuddy():
+    cfg=seat_auth('workbuddy')
+    token=(os.environ.get('WORKBUDDY_TOKEN') or cfg.get('token') or '').strip()
+    if not token:return {}
+    domain=(os.environ.get('WORKBUDDY_DOMAIN') or cfg.get('domain') or 'www.workbuddy.cn').strip().rstrip('/')
+    if domain!="www.workbuddy.cn":return {}
+    enterprise=(os.environ.get('WORKBUDDY_ENTERPRISE_ID') or cfg.get('enterprise_id') or '').strip()
+    headers={'Authorization':token if token.lower().startswith('bearer ') else 'Bearer '+token}
+    if enterprise:
+        headers['X-Enterprise-Id']=enterprise
+        res=http_json(f'https://{domain}/billing/meter/get-enterprise-user-usage',{},headers)
+        if res.get('code') not in (0,None):return {}
+        data=res.get('data') or {}
+        limit_num=data.get('limit_num')
+        if limit_num is None or Decimal(str(limit_num))<0 or data.get('used_num') is None:return {}
+        remain=max(Decimal(0),Decimal(str(limit_num))-Decimal(str(data['used_num'])))
+        row=points(remain)
+        row[3]=int(time.time())
+        return {6:row}
+    res=http_json(f'https://{domain}/billing/meter/get-user-resource-summary',{},headers)
+    if res.get('code') not in (0,None):return {}
+    data=res.get('data')
+    if not isinstance(data,dict):return {}
+    packages=data.get('Packages')
+    if not isinstance(packages,list):return {}
+    total=Decimal(0)
+    valid=False
+    for pkg in packages:
+        if not isinstance(pkg,dict):continue
+        raw=pkg.get('CycleRemainCapacity')
+        if raw is None:continue
+        val=Decimal(str(raw))
+        if val.is_finite() and val>=0:
+            total+=val
+            valid=True
+    if not valid:return {}
+    row=points(total)
+    row[3]=int(time.time())
+    return {6:row}
+
+
 def qwen():
-    data=json.loads(run([str(HOME/'.qwenworkcn/bin/qwenwork'),'user','balance','-o','json'],10))
+    # Only use the CLI's own login. Never put access tokens on a command line.
+    cmd=[str(HOME/'.qwenworkcn/bin/qwenwork'),'user','balance','-o','json']
+    data=json.loads(run(cmd,10))
+    if not isinstance(data,dict) or data.get('error') or data.get('success') is False:return {}
+    if data.get('code') not in (None,0,'0',200,'200'):return {}
     obj=data.get('data',data)
+    if not isinstance(obj,dict):return {}
     for key in ('availableCredits','available_credits','availablePoints','available_points','points','credits','balance'):
         if isinstance(obj.get(key),(str,int,float)):
-            return {9:points(obj[key])}
+            row=points(obj[key])
+            row[3]=int(time.time())
+            return {9:row}
     return {}
 
 
@@ -108,22 +188,52 @@ def recent_limits(slot=7):
     except (ValueError,OSError,TypeError):pass
 
 
-def read_labels():
+class ScreenLocked(Exception):
+    pass
+
+
+def read_labels(requested=()):
     app=ROOT/'Pixel Office Usage.app'
+    update=ROOT/'updates'/app.name
+    # A new ad-hoc signature may need separate macOS consent. Keep the
+    # existing helper usable until the user authorizes the staged version.
+    if update.is_dir():
+        retry=ROOT/'runtime'/'usage-update.status'
+        if not retry.exists() or not 0<=time.time()-retry.stat().st_mtime<60:
+            try:
+                labels=app_labels(update,requested)
+            except subprocess.CalledProcessError as exc:
+                if exc.returncode!=77:raise
+                retry.write_text('permission')
+            else:
+                retry.unlink(missing_ok=True)
+                return labels
     if not app.is_dir():return run([str(ROOT/'SeatLabels')],40)
+    return app_labels(app,requested)
+
+
+def app_labels(app,requested):
     response=ROOT/'runtime'/'label-result'
-    before=time.time()
-    run(['/usr/bin/open','-g','-j','-W',str(app)],40)
-    if response.stat().st_mtime<before-1:raise OSError('No current label report')
+    def revision():
+        try:st=response.stat()
+        except FileNotFoundError:return None
+        return st.st_ino,st.st_mtime_ns
+    before=revision()
+    args=['/usr/bin/open','-n','-g','-j','-W',str(app)]
+    if requested:args+=['--args']+['--balance-%d'%i for i in requested if i in (6,9)]
+    run(args,40)
+    if revision()==before:raise OSError('No current label report')
     status,_,labels=response.read_text().partition('\n')
-    if status!='ok':raise subprocess.CalledProcessError(77,str(app))
+    if status=='locked':raise ScreenLocked()
+    if status=='permission':raise subprocess.CalledProcessError(77,str(app))
+    if status!='ok':raise OSError('No valid label report')
     return labels
 
 
-def visible():
+def visible(requested=()):
     output={}
     pairs={}
-    for row in read_labels().splitlines():
+    for row in read_labels(requested).splitlines():
         seat,_,label=row.partition(' ')
         if not seat.isdigit() or int(seat) not in (1,6,7,8,9,10): continue
         i=int(seat)
@@ -141,7 +251,8 @@ def visible():
             label=re.sub(r'\s*刷新\s*购买积分$','',label).strip()
         match=re.fullmatch(r'(可用积分|剩余积分|积分余额|积分|Credits)\s*[:：]?\s*([0-9,.]+)\s*(?:积分|分|点|credits)?',label,re.I)
         if match and i in (6,9):
-            output[i]=points(match[2])
+            try:output[i]=points(match[2])
+            except ValueError:continue
             output[i][3]=int(time.time())
         match=re.fullmatch(r'(当前周期|5\s*小时|5h|本周|周额度|Weekly|Pro|Flash|剩余额度|可用额度)\s*[:：]?\s*(?:剩余|可用|Remaining)?\s*([0-9.]+)\s*%',label,re.I)
         if match and (re.search('剩余|可用|remaining',label,re.I)):
@@ -187,19 +298,60 @@ class SeatUsage:
         self.menu_thread=None
         self.next_menu=0
 
-    def refresh(self,sources=(agy,qwen,visible)):
+        self.lock=threading.Lock()
+        self.direct={}
+        self.last_menu={}
+        self.retry={}
+
+    def due(self):
+        # A passive menu read is still possible when automatic interaction is off.
+        if (ROOT/'runtime'/'no-auto-balance').exists():return []
+        now=time.monotonic()
+        with self.lock:
+            return [i for i in (6,9) if now>=self.retry.get(i,0)]
+
+    def store_points(self,i,row,menu):
+        # A single open menu can appear in many polls. Keep its original time.
+        # Serialize API and UI writers so a stale label cannot win the race.
+        now=time.monotonic()
+        with self.lock:
+            if menu:
+                same=self.last_menu.get(i)==row[5]
+                self.last_menu[i]=row[5]
+                if now-self.direct.get(i,float('-inf'))<145 or same:return
+            else:
+                self.direct[i]=now
+            if not row[3]:row[3]=int(time.time())
+            self.retry[i]=now+(300 if menu else 145)
+            save_points(i,row)
+            self.cache[i]=(now,row)
+
+    def refresh(self,sources=(agy,qwen,workbuddy,visible)):
         for source in sources:
             try:
-                for i,row in source().items():
-                    if i in (7,8) and row[0]==4:save_limits(row,i)
+                if source==visible:
+                    requested=self.due()
+                    rows=visible(requested)
+                    with self.lock:
+                        for i in requested:
+                            if i not in rows:self.retry[i]=time.monotonic()+60
+                        for i in (6,9):
+                            if i not in rows:self.last_menu.pop(i,None)
+                    self.record_access("ok")
+                else:
+                    rows=source()
+                for i,row in rows.items():
                     if row[0]==2:
-                        if not row[3]:row[3]=int(time.time())
-                        save_points(i,row)
+                        self.store_points(i,row,source==visible)
+                        continue
+                    if i in (7,8) and row[0]==4:save_limits(row,i)
                     self.cache[i]=(time.monotonic(),row)
-                if source==visible:self.record_access("ok")
+            except ScreenLocked:
+                self.record_access('locked')
             except subprocess.CalledProcessError as exc:
                 if source==visible:self.record_access("permission" if exc.returncode==77 else "error")
             except (OSError,subprocess.SubprocessError,ValueError,TypeError,KeyError,AttributeError,ArithmeticError):
+                if source==visible:self.record_access("error")
                 continue
 
     def record_access(self,state):
@@ -216,7 +368,7 @@ class SeatUsage:
             self.menu_thread.start()
         if now>=self.next and (not self.thread or not self.thread.is_alive()):
             self.next=now+90
-            self.thread=threading.Thread(target=self.refresh,args=((agy,qwen),),daemon=True)
+            self.thread=threading.Thread(target=self.refresh,args=((agy,qwen,workbuddy),),daemon=True)
             self.thread.start()
         for slot,(seen,row) in list(self.cache.items()):
             cached=row[0]==2 and row[3] and 0<=time.time()-row[3]<86400
