@@ -489,6 +489,12 @@ struct Usage {
     uint32_t reset[2],balance,cards,seen;
 };
 Usage usage[seats+1]={};
+enum class CodexPlan : uint8_t { Unknown, Plus, Pro };
+CodexPlan codexPlan=CodexPlan::Unknown;
+bool codexWeeklyOnly(){
+    return codexPlan==CodexPlan::Pro ||
+           (codexPlan==CodexPlan::Unknown && usage[0].a<0 && usage[0].b>=0);
+}
 bool secondaryGroup=false;
 bool expanded=false;
 int recording=0;
@@ -515,7 +521,10 @@ void renderAgent() {
     auto *card=block(seatInfo,182,40,450,126);
     colorBlock(card,0xfff5d7,0x854a2d,6);
     const char *src=selected==4?"Linux":selected==5?"Windows / WSL":"Mac";
-    snprintf(line,sizeof(line),"%s    /    %s",names[selected],src);
+    const char *plan="";
+    if(selected==0 && codexPlan==CodexPlan::Pro)plan=" Pro";
+    if(selected==0 && codexPlan==CodexPlan::Plus)plan=" Plus";
+    snprintf(line,sizeof(line),"%s%s    /    %s",names[selected],plan,src);
     text(card,14,9,line,pen);
     auto *tag=block(card,345,6,90,25);
     colorBlock(tag,recording?amber:stateColors[state],0,3);
@@ -538,20 +547,27 @@ void renderAgent() {
     auto &q=usage[selected==2 && secondaryGroup?11:selected];
     line[0]=0;
     if(q.kind==1 || q.kind==3 || q.kind==4){
-        for(int i=0;i<2;i++){
-            int n=i?q.b:q.a,x=14+i*212;
-            const char *title=q.kind==3?(i?"Flash":"Pro"):q.kind==4?(i?"本周":"当前周期"):(i?"本周":"5 小时");
+        const bool weeklyOnly=selected==0 && codexWeeklyOnly();
+        const int barWidth=weeklyOnly?418:186;
+        for(int i=weeklyOnly?1:0;i<2;i++){
+            int n=i?q.b:q.a,x=weeklyOnly?14:14+i*212;
             if(expanded){
                 time_t stamp=q.reset[i];struct tm date;
                 strcpy(line,"暂无重置时间");
                 if(stamp && gmtime_r(&stamp,&date))strftime(line,sizeof(line),"%m/%d %H:%M",&date);
-                text(card,x,45,line,accent);
+                auto *reset=text(card,x,45,line,accent);
+                if(weeklyOnly){
+                    text(card,x,45,"本周重置",pencil);
+                    lv_obj_align(reset,LV_ALIGN_TOP_RIGHT,-16,45);
+                }
             }else{
-                text(card,x,37,title,pencil);
+                const char *title=q.kind==3?(i?"Flash":"Pro"):q.kind==4?(i?"本周":"当前周期"):(i?"本周":"5 小时");
+                text(card,x,37,weeklyOnly?"本周剩余":title,pencil);
                 if(n<0)strcpy(line,"--");else snprintf(line,sizeof(line),"%d%%",n);
-                text(card,x+128,37,line,pen);
-                colorBlock(block(card,x,63,186,6),0xe2d4af);
-                if(n>0)colorBlock(block(card,x,63,186*n/100,6),n<=20?0xc14836:n<=50?0xeaa03b:accent);
+                auto *percent=text(card,x+128,37,line,pen);
+                if(weeklyOnly)lv_obj_align(percent,LV_ALIGN_TOP_RIGHT,-16,37);
+                colorBlock(block(card,x,63,barWidth,6),0xe2d4af);
+                if(n>0)colorBlock(block(card,x,63,barWidth*n/100,6),n<=20?0xc14836:n<=50?0xeaa03b:accent);
             }
         }
         button(card,6,33,435,44,Meter,0);
@@ -1101,6 +1117,9 @@ void deskOfficeReport() {
         officeReceived!=0,cloud,workers,states[5],states[7]);
     for(unsigned i=0;i<seats;i++)Serial.printf(",%u",states[i]);
     Serial.println();
+    // Report layout and data availability only, never quota values.
+    Serial.printf("PET_CODEX,%u,%u,%u,%u\n",unsigned(codexPlan),unsigned(codexWeeklyOnly()),
+                  unsigned(usage[0].b>=0),unsigned(usage[0].reset[1]!=0));
     // Diagnostic only. Exclude the clock, system indicators and mail overlays.
     if (roomImage && !modal && lv_obj_get_screen(roomImage)==lv_scr_act()) {
         unsigned mismatches=0;
@@ -1153,6 +1172,12 @@ void deskReceive(const uint8_t *data, size_t len) {
             if (!previewEnabled || captureState != 2) clearPreviews();
             if (captureState != 2) clearDockBadges();
             refreshSettings();
+            break;
+        case 0x1a:
+            if(len==2 && data[1]<=unsigned(CodexPlan::Pro) && codexPlan!=CodexPlan(data[1])){
+                codexPlan=CodexPlan(data[1]);
+                if(seatInfo && selected==0 && !recording)renderAgent();
+            }
             break;
         case 0x18:
             if(len==21 && data[1]>0 && data[1]<=seats && data[2]<=4 &&

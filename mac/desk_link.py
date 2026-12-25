@@ -37,6 +37,7 @@ class DeskLink:
         self.next_usage = 0
         self.next_sync = 0
         self.badges = bytes(5)
+        self.codex_plan = 'unknown'
 
     def _send(self, payloads):
         if self.transport is None:
@@ -49,6 +50,8 @@ class DeskLink:
 
     def _heartbeat(self):
         packets = [bytes((0x10, self.preview, self.state)), b"\x14" + self.badges]
+        # Keep the existing USB and Bluetooth status frames compatible.
+        packets.append(bytes((0x1a, {'plus': 1, 'pro': 2}.get(self.codex_plan, 0))))
         f = Path(__file__).resolve().parent / 'runtime/office.json'
         try:
             if 0 <= time.time() - f.stat().st_mtime < 10:

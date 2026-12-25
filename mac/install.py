@@ -16,7 +16,7 @@ backup.mkdir(mode=0o700,exist_ok=True)
 app=station/'ble-helper/PixelPet Bluetooth.app'
 binary=app/'Contents/MacOS/PixelPetBluetooth'
 modules={p:station/('bridge.py' if p.name=='pixel_station_bridge.py' else p.name)
-         for p in source.glob('*.py') if p.name in ('pixel_station_bridge.py','desk_link.py','seat_usage.py',
+         for p in source.glob('*.py') if p.name in ('pixel_station_bridge.py','codex_limits.py','desk_link.py','seat_usage.py',
              'screen_dialog.py','office_voice.py','voice_pipeline.py')}
 for module in modules:
     compile(module.read_text(),module.name,'exec')

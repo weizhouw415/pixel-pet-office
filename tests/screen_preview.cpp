@@ -58,6 +58,12 @@ void tap(int x,int y){
     assert(o);
     lv_event_send(o,LV_EVENT_CLICKED,nullptr);
 }
+bool hasText(lv_obj_t *obj,const char *value){
+    if(lv_obj_check_type(obj,&lv_label_class) && !strcmp(lv_label_get_text(obj),value))return true;
+    for(unsigned i=0;i<lv_obj_get_child_cnt(obj);i++)
+        if(hasText(lv_obj_get_child(obj,i),value))return true;
+    return false;
+}
 int main(){
     PressToggle stop;
     assert(!stop.update(true,5) && !stop.update(true,800)); // holding start
@@ -103,26 +109,45 @@ int main(){
     tap(41,16);assert(floorIndex==1);snapshot("floor2");
     const uint8_t points[]={0x18,6,2,255,255,0,0,0,0,0,0,0,0,0,244,1,0,255,255,255,255};
     deskReceive(points,sizeof(points));
-    tap(63,72);assert(selected==6);snapshot("kimi");
+    tap(63,72);assert(selected==1);snapshot("claude");
     tap(205,15);assert(selected==5 && floorIndex==0);snapshot("pupu");
-    tap(205,15);tap(205,15);tap(205,15);tap(205,15);
-    assert(selected==1 && floorIndex==0);snapshot("claude");
-    tap(205,15); assert(selected==0);snapshot("voice");
+    tap(205,15);tap(205,15);tap(205,15);tap(205,15);tap(205,15);
+    assert(selected==0 && floorIndex==0);snapshot("voice");
+    const uint8_t plus[]={0x1a,1}, pro[]={0x1a,2}, invalidPlan[]={0x1a,3};
+    board::quota_reset[0]=1798266780;board::quota_reset[1]=1798665360;
+    board::refresh();deskReceive(plus,sizeof(plus));
+    assert(hasText(seatInfo,"Codex Plus    /    Mac") && hasText(seatInfo,"5 小时") && hasText(seatInfo,"本周"));
+    snapshot("codex-plus");
+    tap(320,90);
+    assert(hasText(seatInfo,"12/26 06:33") && hasText(seatInfo,"12/30 21:16"));
+    deskReceive(pro,sizeof(pro));deskReceive(invalidPlan,sizeof(invalidPlan));
+    assert(!hasText(seatInfo,"12/26 06:33") && hasText(seatInfo,"12/30 21:16"));
+    board::primary=-1;board::quota_reset[0]=0;board::refresh();
+    assert(!hasText(seatInfo,"暂无重置时间"));snapshot("codex-pro-reset");
+    tap(580,90);
+    assert(hasText(seatInfo,"Codex Pro    /    Mac") && hasText(seatInfo,"本周剩余"));
+    assert(!hasText(seatInfo,"5 小时") && !hasText(seatInfo,"--") && hasText(seatInfo,"52%"));
+    snapshot("codex-pro");
+    board::weekly=0;board::refresh();
+    assert(hasText(seatInfo,"0%") && !hasText(seatInfo,"5 小时"));
+    deskReceive(plus,sizeof(plus));
+    assert(hasText(seatInfo,"5 小时") && hasText(seatInfo,"--") && hasText(seatInfo,"0%"));
+    board::primary=84;board::weekly=52;board::refresh();
     tap(550,139);assert(board::pet_take_voice_command()==10);
     board::voice_status=1;deskVoiceStatus(1);tap(346,15);assert(selected==0);snapshot("record");
     tap(550,139);assert(board::pet_take_voice_command()==2);
     tap(236,139);assert(board::pet_take_voice_command()==3);board::voice_status=0;deskVoiceStatus(0);
     tap(320,90);assert(expanded);tap(320,90);assert(!expanded);
     for(unsigned i=0;i<11;i++){
-        assert(deskVoiceTarget()==int(i));
-        if(i==2){
+        assert(deskVoiceTarget()==int(seatOrder[i]));
+        if(seatOrder[i]==2){
             uint8_t quota[]={0x18,2,1,60,33,0,0,0,0,0,0,0,0,255,255,255,255,255,255,255,255};
             deskReceive(quota,sizeof(quota));
             quota[1]=11;quota[3]=27;deskReceive(quota,sizeof(quota));
             tap(320,90);assert(expanded && !secondaryGroup);
             tap(320,90);assert(!expanded && secondaryGroup && usage[11].a==27);
         }
-        tap(550,139);assert(board::pet_take_voice_command()==10+int(i));
+        tap(550,139);assert(board::pet_take_voice_command()==10+int(seatOrder[i]));
         tap(345,15);
     }
     tap(25,19);assert(view==View::Home);

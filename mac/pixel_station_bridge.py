@@ -36,11 +36,14 @@ def local_epoch(value):
     return local if 0 < local < 0xffffffff else 0
 
 
+EMPTY_LIMITS = (-1,-1,0,0,0xffffffff,0xffffffff)
+
+
 def limits():
     try:
-        p=subprocess.run([sys.executable,str(ROOT/'codex_usage.py')],text=True,capture_output=True,timeout=20,check=True)
+        p=subprocess.run([sys.executable,str(ROOT/'codex_limits.py')],text=True,capture_output=True,timeout=20,check=True)
         data=json.loads(p.stdout)
-        windows=[data.get(k) or {} for k in ('primary','secondary')]
+        windows=[data.get(k) or {} for k in ('five_hour','weekly')]
         values=[round(x.get('remaining_percent',-1)) for x in windows]
         credit=data.get('credits') or {}
         balance=0xffffffff
@@ -54,17 +57,19 @@ def limits():
         reset=data.get('reset_cards') or {}
         count=reset.get('availableCount')
         cards=count if isinstance(count,int) and not isinstance(count,bool) and 0<=count<0xffffffff else 0xffffffff
-        return (*values,*(local_epoch(x.get('resets_at')) for x in windows),balance,cards)
-    except (OSError,ValueError,TypeError,subprocess.SubprocessError): return (-1,-1,0,0,0xffffffff,0xffffffff)
+        return (*values,*(local_epoch(x.get('resets_at')) for x in windows),balance,cards,data['plan'])
+    except (OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError): return None
 
 class Quotas:
-    def __init__(self): self.value=(-1,-1,0,0,0xffffffff,0xffffffff);self.fetching=False;self.next=0
+    def __init__(self): self.value=(*EMPTY_LIMITS,'unknown');self.fetching=False;self.next=0
     def update(self):
         if self.fetching or time.monotonic()<self.next:return
         self.fetching=True;self.next=time.monotonic()+60
         def run():
             try:
-                self.value=limits(); print('额度读取:', '可用' if min(self.value[:2])>=0 else '不可用',flush=True)
+                # A failed poll clears the numbers but keeps the last known layout.
+                self.value=limits() or (*EMPTY_LIMITS,self.value[-1])
+                print('额度读取:', '可用' if max(self.value[:2])>=0 else '不可用',flush=True)
             finally:self.fetching=False
         threading.Thread(target=run,daemon=True).start()
 
@@ -195,7 +200,7 @@ def main():
         if now>=next_status:
             next_status=now+2
             a,b=get_events('codex'),get_events('claude')
-            p,w,r1,r2,balance,cards=quotas.value
+            p,w,r1,r2,balance,cards,desktop.codex_plan=quotas.value
             clock=local_epoch(time.time())
             using_ble=bool(ble and ble.send(a,b,p,w,r1,r2,balance,cards,clock))
             if using_ble and last_transport!='ble':print('当前连接: 蓝牙',flush=True);last_transport='ble'
